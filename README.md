@@ -10,8 +10,8 @@ Every local check ends as **green**, **red** or **unknown**. Unknown means
 `act` could not give a trustworthy answer; that work goes to GitHub the
 regular way. Nothing is reported green unless it really ran and passed.
 
-The manual is in [`docs/html/`](docs/html/index.html) (open `index.html` in a
-browser): what it is, setup, daily use, configuration, architecture and known
+The manual is at <https://vincentbrand.github.io/git-land/> (source in
+[`docs/`](docs/index.html)): what it is, setup, daily use, configuration, architecture and known
 limits. The design is described in [`plans/`](plans/git-land-00-overview.md).
 
 ## Build and install
