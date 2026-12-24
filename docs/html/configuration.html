@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html" class="current" aria-current="page">Configuration</a></li>
+<li><ul class="toc">
+<li><a href="#where">Where settings live</a></li>
+<li><a href="#target">[target] Where batches land</a></li>
+<li><a href="#act">[act] How the local check runs</a></li>
+<li><a href="#batch">[batch] When a batch closes</a></li>
+<li><a href="#handoff">[handoff] Sending to GitHub</a></li>
+<li><a href="#watch">[watch] Automatic pickup</a></li>
+<li><a href="#learning">[learning] Skip list and drift</a></li>
+<li><a href="#report">[report] Savings estimate</a></li>
+<li><a href="#other">Settings outside the file</a></li>
+<li><a href="#example">A realistic starting point</a></li>
+</ul></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Configuration</h1>
+<p class="lede">Every setting, what it does in plain words, and its default. You can run git land with no settings file at all: every key has a default.</p>
+
+<h2 id="where">Where settings live</h2>
+<p>Settings are read from up to three places. Later ones win, key by key.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 860 132" role="img" aria-label="Settings are layered: built-in defaults, then the committed file, then the machine-local file.">
+    <rect class="box" x="10" y="30" width="180" height="64" rx="6"/><text class="b" x="100" y="56" text-anchor="middle">Built-in defaults</text><text class="s" x="100" y="75" text-anchor="middle">always present</text>
+    <path class="ln" d="M190 62H223" marker-end="url(#ar)"/>
+    <rect class="box" x="225" y="30" width="180" height="64" rx="6"/><text class="m" x="315" y="54" text-anchor="middle">.git-land.toml</text><text class="s" x="315" y="72" text-anchor="middle">in the repository root.</text><text class="s" x="315" y="86" text-anchor="middle">Shared, committed.</text>
+    <path class="ln" d="M405 62H438" marker-end="url(#ar)"/>
+    <rect class="box" x="440" y="30" width="180" height="64" rx="6"/><text class="m" x="530" y="54" text-anchor="middle">config.local.toml</text><text class="s" x="530" y="72" text-anchor="middle">in .git/land/. This</text><text class="s" x="530" y="86" text-anchor="middle">machine only.</text>
+    <path class="ln x" d="M620 62H653" marker-end="url(#arx)"/>
+    <rect class="acc" x="655" y="30" width="195" height="64" rx="6"/><text class="b" x="752" y="56" text-anchor="middle">Effective settings</text><text class="m" x="752" y="76" text-anchor="middle">git land config</text>
+    <text class="s" x="315" y="118" text-anchor="middle">rules everyone must share</text>
+    <text class="s" x="530" y="118" text-anchor="middle">paths, secrets, personal overrides</text>
+  </svg>
+  </div>
+  <figcaption><b>Three layers.</b> The local file only needs the keys that differ. Lists (such as <code>watch.branches</code>) are replaced as a whole; the <code>[act.platforms]</code> table is merged label by label.</figcaption>
+</figure>
+
+<ul>
+  <li><strong>Unknown keys are errors.</strong> A typo such as <code>brnach = "develop"</code> stops the tool with the file name and line number. This is on purpose: a misspelled setting that is silently ignored is worse than an error.</li>
+  <li><strong>Wrong values are errors too</strong> (a negative number, an empty name, <code>concurrency = 0</code>).</li>
+  <li><code>git land init</code> writes a <code>.git-land.toml</code> containing every key with its default and a comment. It never overwrites an existing one.</li>
+  <li><code>git land config</code> prints the result after all three layers. Use it whenever you are unsure which value is in force.</li>
+</ul>
+
+<h2 id="target"><code>[target]</code> Where batches land</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>remote</code></td><td><code>"origin"</code></td><td>The name of the remote that leads to GitHub. The push gate guards this one.</td></tr>
+<tr><td><code>branch</code></td><td><code>"develop"</code></td><td>The branch batches are merged into. It can never be queued or pushed directly. Local checks pretend the pull request targets this branch.</td></tr>
+</tbody></table></div>
+
+<h2 id="act"><code>[act]</code> How the local check runs</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>binary</code></td><td><code>"act"</code></td><td>The <code>act</code> program: a name on your <code>PATH</code> or a path. Put a machine-specific path in the local file.</td></tr>
+<tr><td><code>event</code></td><td><code>"pull_request"</code></td><td>Which GitHub event to imitate. Only workflows that react to it are run.</td></tr>
+<tr><td><code>workflows</code></td><td><code>".github/workflows"</code></td><td>Where the workflow files are.</td></tr>
+<tr><td><code>timeout_minutes</code></td><td><code>30</code></td><td>A check running longer than this is stopped and reported unknown (<code>timeout</code>). Never red: a killed run proves nothing about your code.</td></tr>
+<tr><td><code>concurrency</code></td><td><code>2</code></td><td>How many checks the worker prepares in parallel. See the note on <code>machine_lock</code>: by default the actual <code>act</code> runs still happen one at a time.</td></tr>
+<tr><td><code>machine_lock</code></td><td><code>true</code></td><td>Allow only one <code>act</code> run at a time on this whole computer, across all repositories. <a href="#machine-lock">Why.</a></td></tr>
+<tr><td><code>pull</code></td><td><code>false</code></td><td><code>true</code>: ask the registry for a newer runner image on every check. Slower, needs network.</td></tr>
+<tr><td><code>pass_github_token</code></td><td><code>false</code></td><td><code>true</code>: give test jobs your real GitHub login token. <a href="#token">Read the warning first.</a></td></tr>
+<tr><td><code>secrets_file</code></td><td><code>""</code></td><td>A file of <code>NAME=value</code> lines with secrets for the jobs. Belongs in the local file. <code>~/</code> works.</td></tr>
+<tr><td><code>vars_file</code></td><td><code>""</code></td><td>The same for repository variables (<code>vars.NAME</code> in workflows).</td></tr>
+<tr><td><code>if_skipped</code></td><td><code>"unknown"</code></td><td>What a job counts as when its own <code>if:</code> switched it off. <a href="#if-skipped">The most important choice on this page.</a></td></tr>
+<tr><td><code>[act.platforms]</code></td><td>empty</td><td>Runner label → Docker image. Empty means the <code>-P</code> lines of <code>.actrc</code> are used. No mapping anywhere means every job is unknown.</td></tr>
+</tbody></table></div>
+
+<h3 id="if-skipped"><code>if_skipped</code>: is a skipped job a problem?</h3>
+<p>Many workflows contain jobs that only run sometimes: a deploy job with <code>if: github.event_name == 'push'</code>, a macOS job that only applies when certain files exist. When such a job does not run locally, there are two ways to read that.</p>
+<div class="cards">
+  <div class="card amber"><h3><code>"unknown"</code> (default)</h3><p>“It did not run, so I cannot vouch for it.” The job is unknown, and so is the whole branch.</p><p><strong>Safe, but costly:</strong> if your workflow has even one conditional job, every branch is unknown, nothing can ever be batched, and the tool saves nothing.</p></div>
+  <div class="card green"><h3><code>"not-applicable"</code></h3><p>“Its own condition is false, so it does not apply to this change.” The job is left out of the verdict.</p><p><strong>Useful, with one assumption:</strong> that the condition evaluates the same way on GitHub. The tool only accepts this with positive proof from <code>act</code> that it evaluated the condition to false.</p></div>
+</div>
+<p>On the project's own demo repository the default leaves <strong>not one</strong> of the ten prepared branches green (nine unknown, one red); with <code>"not-applicable"</code> the eight that should pass are green. Expect to need this setting on most real projects. The risk you accept: a condition that depends on something <code>act</code> fakes (the event payload, for example) might be true on GitHub and false locally. GitHub's final run still catches that; you just lose the early warning for that job.</p>
+
+<h3 id="machine-lock"><code>machine_lock</code>: why only one run at a time</h3>
+<p><code>act</code> names its Docker containers after the workflow name and the job name, and nothing else. Two checks of a workflow called “CI”, started at the same time, get containers with the <em>same name</em>, even when they belong to different repositories. In the project's experiments the second run deleted the first run's container. The first run then looked like a failed test, and the second could in principle have tested the other branch's files while reporting success.</p>
+<p>Nothing in <code>act</code>'s output reveals this, so git land prevents it: with the lock on, checks on one computer take turns. Jobs <em>within</em> one check still run in parallel. Turn the lock off only if you are certain that no two checks on the machine can share a workflow and job name.</p>
+
+<h3 id="token"><code>pass_github_token</code>: a real risk</h3>
+<div class="note danger">
+  <span class="label">Leave this off unless you understand it</span>
+  <p>Out of the box, <code>act</code> hands the GitHub token of whoever is logged in with <code>gh</code> to every job it runs. That is <em>your</em> token, with <em>your</em> rights. A workflow step that pushes, merges or publishes would do it for real, from a branch an AI agent wrote. git land blanks the token by default. Jobs that genuinely need it are then reported unknown (<code>missing-secret</code>), which is the honest answer.</p>
+</div>
+
+<h2 id="batch"><code>[batch]</code> When a batch closes</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>max_commits</code></td><td><code>20</code></td><td>Close the batch when the pooled branches together hold this many commits.</td></tr>
+<tr><td><code>max_lines</code></td><td><code>500</code></td><td>Close it when they add up to this many changed lines (added plus deleted).</td></tr>
+<tr><td><code>max_age_hours</code></td><td><code>6</code></td><td>Close it when the oldest green branch has waited this long.</td></tr>
+<tr><td><code>unknown_joins_batch</code></td><td><code>false</code></td><td><code>true</code>: a branch whose only issue is unjudgeable jobs may join the batch; those jobs are listed in the pull request as “not verified locally”.</td></tr>
+<tr><td><code>max_bisect_rounds</code></td><td><code>8</code></td><td>How long to search for the culprit when a batch is red, before sending the largest part that works.</td></tr>
+</tbody></table></div>
+<p>All three triggers are live at once; whichever is reached first closes the batch. Setting one to <code>0</code> switches it off. An empty pool never closes a batch.</p>
+<figure>
+  <div class="frame">
+    <div class="gauges">
+      <div class="gauge"><span>Commits</span><span class="bar"><i style="width:35%"></i></span><span class="v">7 / 20</span></div>
+      <div class="gauge"><span>Changed lines</span><span class="bar"><i style="width:86%"></i></span><span class="v">430 / 500</span></div>
+      <div class="gauge"><span>Age of oldest</span><span class="bar"><i style="width:25%"></i></span><span class="v">1.5 h / 6 h</span></div>
+    </div>
+  </div>
+  <figcaption><b>Trigger progress.</b> <code>git land status</code> prints the same numbers as a line: <code>triggers: commits 7/20, lines 430/500, age 1h/6h</code>. Here the line count would fire first. Smaller batches fail less often and are easier to untangle; bigger batches save more runs.</figcaption>
+</figure>
+
+<h2 id="handoff"><code>[handoff]</code> Sending to GitHub</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>batch_branch_prefix</code></td><td><code>"land/batch-"</code></td><td>Name of the combined branches: <code>land/batch-7</code>. Branches starting with this prefix cannot be queued.</td></tr>
+<tr><td><code>gh_binary</code></td><td><code>"gh"</code></td><td>GitHub's command-line tool, by name or path.</td></tr>
+<tr><td><code>auto_merge</code></td><td><code>false</code></td><td><code>true</code>: git land merges the batch pull request (a merge commit) once GitHub is green, and only if the pull request still points at the commit it sent. Otherwise a person clicks merge.</td></tr>
+<tr><td><code>delete_landed_branches</code></td><td><code>false</code></td><td><code>true</code>: delete the source branches after their batch has landed.</td></tr>
+<tr><td><code>regular_label</code></td><td><code>"land:unverified-locally"</code></td><td>Label put on pull requests of unknown branches, so it is clear why they skipped the batch.</td></tr>
+</tbody></table></div>
+
+<h2 id="watch"><code>[watch]</code> Automatic pickup</h2>
+<p>For the background runner, <code>git land run</code>. The target branch and the <code>land/…</code> branches are never picked up, whatever the patterns say.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>branches</code></td><td><code>["agent/*"]</code></td><td>Patterns of local branches to pick up without anyone typing <code>add</code>.</td></tr>
+<tr><td><code>settle_seconds</code></td><td><code>30</code></td><td>A branch must be unchanged this long before pickup, so half-finished work is not tested while an agent is still committing.</td></tr>
+<tr><td><code>poll_seconds</code></td><td><code>10</code></td><td>How often to look.</td></tr>
+</tbody></table></div>
+
+<h2 id="learning"><code>[learning]</code> Skip list and drift</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>skip_after</code></td><td><code>2</code></td><td>A job that really ran and was unknown for the same reason this many times (on different content) is no longer tried locally.</td></tr>
+<tr><td><code>skip_retry_days</code></td><td><code>14</code></td><td>Try a skipped job again after this many days. <code>0</code>: never by time (a changed workflow file or a new <code>act</code> still triggers a retry).</td></tr>
+<tr><td><code>drift_limit</code></td><td><code>2</code></td><td>Green locally but red on GitHub this many times: the job's local result is no longer trusted.</td></tr>
+<tr><td><code>drift_window_days</code></td><td><code>30</code></td><td>The period in which those disagreements are counted. <code>0</code>: no window, every one counts. A demotion never lapses by itself; clear it with <code>git land skips clear</code>.</td></tr>
+<tr><td><code>red_sample_rate</code></td><td><code>0.0</code></td><td>Share (0.0 to 1.0) of locally red branches sent to GitHub anyway, to catch false reds. Costs a run each.</td></tr>
+</tbody></table></div>
+
+<h2 id="report"><code>[report]</code> Savings estimate</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>price_per_minute</code></td><td><code>0.008</code></td><td>What one runner minute costs you, for the estimate.</td></tr>
+<tr><td><code>avg_run_minutes</code></td><td><code>0</code></td><td>How long one GitHub run takes. <code>0</code> means “measure it from the repository's own runs”.</td></tr>
+</tbody></table></div>
+
+<h2 id="other">Settings outside the file</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Setting</th><th>Where</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>land.allowRemote</code></td><td>git config: <code>git config --add land.allowRemote backup</code></td><td>Exempts a remote that is not a road to GitHub from the push gate. The target remote cannot be exempted.</td></tr>
+<tr><td><code>GIT_LAND_NO_CACHE</code></td><td>environment variable</td><td>Any value other than empty or <code>0</code>: <code>git land check</code> ignores stored results and runs again.</td></tr>
+<tr><td><code>GIT_LAND_NOW</code></td><td>environment variable</td><td>Pins the tool's clock (unix seconds or an RFC 3339 timestamp). For tests.</td></tr>
+<tr><td><code>.actrc</code></td><td>repository root</td><td><code>act</code>'s own settings file. Its <code>-P label=image</code> lines are honoured. Options in it that would make results untrustworthy turn the affected jobs unknown (<code>unsupported-actrc</code>).</td></tr>
+</tbody></table></div>
+
+<h2 id="example">A realistic starting point</h2>
+<pre><code><span class="c"># .git-land.toml  (committed)</span>
+[target]
+remote = "origin"
+branch = "develop"
+
+[act]
+if_skipped = "not-applicable"   <span class="c"># most workflows have a conditional job</span>
+timeout_minutes = 20
+
+[act.platforms]
+ubuntu-latest = "catthehacker/ubuntu:act-latest"
+"ubuntu-24.04" = "catthehacker/ubuntu:act-24.04"   <span class="c"># quote labels that contain a dot</span>
+
+[batch]
+max_commits = 5                 <span class="c"># start small; raise it once you trust the results</span></code></pre>
+<pre><code><span class="c"># .git/land/config.local.toml  (this machine only, never committed)</span>
+[act]
+binary = "/opt/homebrew/bin/act"
+secrets_file = "~/.config/git-land/project.secrets"</code></pre>
+
+<div class="next"><a href="usage.html">← Using it day to day</a><a href="architecture.html">Architecture & hooks →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

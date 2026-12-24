@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture &amp; hooks · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html" class="current" aria-current="page">Architecture & hooks</a></li>
+<li><ul class="toc">
+<li><a href="#map">The parts</a></li>
+<li><a href="#hooks">How it plugs into Git</a></li>
+<li><a href="#gate">How the gate decides</a></li>
+<li><a href="#locks">Why the hook is not a lock</a></li>
+<li><a href="#check">What happens during one check</a></li>
+<li><a href="#isolation">Isolation: never touching your files</a></li>
+<li><a href="#queue">The queue and the worker</a></li>
+<li><a href="#batch">How a batch is assembled</a></li>
+<li><a href="#runner">The background runner</a></li>
+<li><a href="#learning">Learning: skip list and drift</a></li>
+<li><a href="#state">Where things are stored</a></li>
+<li><a href="#handoff">The handoff</a></li>
+<li><a href="#source">Finding your way in the source</a></li>
+</ul></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Architecture & hooks</h1>
+<p class="lede">How git land is put together: how it plugs into Git without changing Git, what happens during one local check, how the push gate decides, and where everything is stored. Written so that someone who has never opened the source can follow it.</p>
+
+<h2 id="map">The parts</h2>
+<p>git land is one program written in Rust. It does very little work itself. It reads your repository through the ordinary <code>git</code> command, asks <code>act</code> to run the tests, and asks <code>gh</code> to talk to GitHub. Its own job is to keep order and to judge honestly.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 384" role="img" aria-label="Component map: commands on top, feature modules in the middle, a shared foundation below, and the external programs it calls.">
+    <text class="h" x="20" y="14">Commands you type</text>
+    <rect class="box" x="20" y="22" width="520" height="52" rx="6"/>
+    <text class="m" x="280" y="53" text-anchor="middle">init · doctor · config · check · add · remove · status · work · hook</text>
+    <rect class="box" x="550" y="22" width="310" height="52" rx="6"/>
+    <text class="m" x="705" y="53" text-anchor="middle">go · run · retry · split · skips · report</text>
+    <path class="ln" d="M100 74V104" marker-end="url(#ar)"/><path class="ln" d="M270 74V104" marker-end="url(#ar)"/><path class="ln" d="M610 74V104" marker-end="url(#ar)"/><path class="ln" d="M780 74V104" marker-end="url(#ar)"/><path class="ln" d="M440 74V104" marker-end="url(#ar)"/>
+    <rect class="box" x="20" y="106" width="160" height="92" rx="6"/><text class="b" x="100" y="130" text-anchor="middle">Verdict engine</text><text class="s" x="100" y="150" text-anchor="middle">preflight, runner,</text><text class="s" x="100" y="166" text-anchor="middle">classifier, cache</text><text class="m" x="100" y="186" text-anchor="middle">src/engine/</text>
+    <rect class="box" x="190" y="106" width="160" height="92" rx="6"/><text class="b" x="270" y="130" text-anchor="middle">Queue and worker</text><text class="s" x="270" y="150" text-anchor="middle">waiting line,</text><text class="s" x="270" y="166" text-anchor="middle">scratch checkouts</text><text class="m" x="270" y="186" text-anchor="middle">src/queue.rs …</text>
+    <rect class="box" x="360" y="106" width="160" height="92" rx="6"/><text class="b" x="440" y="130" text-anchor="middle">Batch</text><text class="s" x="440" y="150" text-anchor="middle">pool, triggers,</text><text class="s" x="440" y="166" text-anchor="middle">merge, bisect</text><text class="m" x="440" y="186" text-anchor="middle">src/batch/</text>
+    <rect class="box" x="530" y="106" width="160" height="92" rx="6"/><text class="b" x="610" y="130" text-anchor="middle">Handoff</text><text class="s" x="610" y="150" text-anchor="middle">gate, hook, records,</text><text class="s" x="610" y="166" text-anchor="middle">GitHub client, PR text</text><text class="m" x="610" y="186" text-anchor="middle">src/handoff/</text>
+    <rect class="box" x="700" y="106" width="160" height="92" rx="6"/><text class="b" x="780" y="130" text-anchor="middle">Automation</text><text class="s" x="780" y="150" text-anchor="middle">runner, skip list,</text><text class="s" x="780" y="166" text-anchor="middle">drift, report</text><text class="m" x="780" y="186" text-anchor="middle">src/daemon/ …</text>
+    <text class="h" x="20" y="226">Shared foundation</text>
+    <rect class="box2" x="20" y="234" width="840" height="46" rx="6"/>
+    <text class="m" x="440" y="262" text-anchor="middle">config · context · repo · git wrapper · state.db + locks · clock</text>
+    <text class="h" x="440" y="308">Other programs it calls</text>
+    <path class="ln" d="M120 280V318" marker-end="url(#ar)"/><path class="ln" d="M380 280V318" marker-end="url(#ar)"/><path class="ln" d="M700 280V318" marker-end="url(#ar)"/>
+    <rect class="box" x="20" y="320" width="200" height="44" rx="6"/><text class="b" x="120" y="347" text-anchor="middle">git</text>
+    <rect class="box" x="240" y="320" width="280" height="44" rx="6"/><text class="b" x="380" y="347" text-anchor="middle">act, which drives Docker</text>
+    <rect class="box" x="540" y="320" width="320" height="44" rx="6"/><text class="b" x="700" y="347" text-anchor="middle">gh, which talks to GitHub</text>
+  </svg>
+  </div>
+    <figcaption><b>Component map.</b> Five feature modules on one shared foundation. Each module has one entry point that the commands and the background runner both call, so typing <code>git land go</code> and letting the runner do it take exactly the same road.</figcaption>
+</figure>
+
+<h2 id="hooks">How it plugs into Git</h2>
+<p>git land does not modify Git and installs no plugin. It uses two standard extension points that Git has offered for many years.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 300" role="img" aria-label="Two extension points: a custom git command, and the pre-push hook.">
+    <text class="h" x="30" y="24">1. A custom command</text>
+    <text class="h" x="480" y="24">2. The pre-push hook</text>
+    <rect class="box" x="30" y="38" width="370" height="46" rx="6"/><text class="m" x="215" y="58" text-anchor="middle">git land status</text><text class="s" x="215" y="75" text-anchor="middle">you type this</text>
+    <path class="ln" d="M215 84V98" marker-end="url(#ar)"/>
+    <rect class="box" x="30" y="100" width="370" height="46" rx="6"/><text class="b" x="215" y="120" text-anchor="middle">Git does not know “land”</text><text class="s" x="215" y="137" text-anchor="middle">so it looks for a program named git-land on your PATH</text>
+    <path class="ln" d="M215 146V160" marker-end="url(#ar)"/>
+    <rect class="acc" x="30" y="162" width="370" height="46" rx="6"/><text class="b" x="215" y="182" text-anchor="middle">Git starts git-land with “status”</text><text class="s" x="215" y="199" text-anchor="middle">from here on the Rust program is in charge</text>
+    <path class="ln" d="M215 208V222" marker-end="url(#ar)"/>
+    <rect class="box" x="30" y="224" width="370" height="46" rx="6"/><text class="b" x="215" y="244" text-anchor="middle">It finds the repository</text><text class="s" x="215" y="261" text-anchor="middle">and the state folder that all worktrees share</text>
+
+    <rect class="box" x="480" y="38" width="370" height="46" rx="6"/><text class="m" x="665" y="58" text-anchor="middle">git push origin my-branch</text><text class="s" x="665" y="75" text-anchor="middle">you, or an agent, type this</text>
+    <path class="ln" d="M665 84V98" marker-end="url(#ar)"/>
+    <rect class="box" x="480" y="100" width="370" height="46" rx="6"/><text class="b" x="665" y="120" text-anchor="middle">Git runs .git/hooks/pre-push first</text><text class="s" x="665" y="137" text-anchor="middle">a small shell script that git land init put there</text>
+    <path class="ln" d="M665 146V160" marker-end="url(#ar)"/>
+    <rect class="acc" x="480" y="162" width="370" height="46" rx="6"/><text class="b" x="665" y="182" text-anchor="middle">The script runs git-land hook pre-push</text><text class="s" x="665" y="199" text-anchor="middle">Git hands it the list of what is about to be sent</text>
+    <path class="ln lg" d="M580 208V222" marker-end="url(#arg)"/><path class="ln lr" d="M750 208V222" marker-end="url(#arr)"/>
+    <rect class="g" x="480" y="224" width="180" height="46" rx="6"/><text class="b tg" x="570" y="244" text-anchor="middle">answers 0</text><text class="s" x="570" y="261" text-anchor="middle">Git sends the push</text>
+    <rect class="r" x="670" y="224" width="180" height="46" rx="6"/><text class="b tr" x="760" y="244" text-anchor="middle">answers 1</text><text class="s" x="760" y="261" text-anchor="middle">Git cancels the push</text>
+  </svg>
+  </div>
+  <figcaption><b>The two hooks into Git.</b> A “hook” is simply a script that Git promises to run at a certain moment. If the script reports failure, Git stops what it was doing.</figcaption>
+</figure>
+
+<h3>The custom command</h3>
+<p>Git treats any program called <code>git-&lt;name&gt;</code> on your <code>PATH</code> as the subcommand <code>git &lt;name&gt;</code>. Installing git land therefore means nothing more than putting one file, <code>git-land</code>, in a folder on the <code>PATH</code>. Removing that file uninstalls it.</p>
+<p>When it starts, the program asks Git two questions: “where is the top of this checkout?” and “where is the <em>common</em> Git folder?” A repository can have several <strong>worktrees</strong> (extra checkouts of other branches in other folders, which is how several AI agents work side by side). They all share one common Git folder, and git land keeps its state there, in <code>land/</code>. That is why every worktree and every agent sees the same queue.</p>
+
+<h3>The pre-push hook script</h3>
+<p><code>git land init</code> writes this script into the repository's hooks folder (shared by all worktrees):</p>
+<pre><code>#!/bin/sh
+<span class="c"># git-land:pre-push-hook v1</span>
+GIT_LAND_BIN='/Users/you/.cargo/bin/git-land'      <span class="c"># recorded at install time</span>
+
+if [ -n "$GIT_LAND_BIN" ] &amp;&amp; [ -x "$GIT_LAND_BIN" ]; then
+  exec "$GIT_LAND_BIN" hook pre-push "$@"
+fi
+if command -v git-land &gt;/dev/null 2&gt;&amp;1; then
+  exec git-land hook pre-push "$@"           <span class="c"># fallback: look on PATH</span>
+fi
+echo "git-land: push blocked: the pre-push gate cannot run, git-land was not found" &gt;&amp;2
+exit 1</code></pre>
+<p>Three design choices are visible here:</p>
+<ul>
+  <li><strong>The script decides nothing.</strong> It only passes the question on to the real program. All rules live in one place (<code>src/handoff/gate.rs</code>).</li>
+  <li><strong>It fails closed.</strong> If git land cannot be found, or crashes, or cannot read its records, the push is blocked. A broken gate must never mean an open gate.</li>
+  <li><strong>It respects other tools.</strong> If a pre-push hook from husky, lefthook or your team already exists, <code>init</code> refuses to touch it and tells you the one line to add to it. A relative <code>core.hooksPath</code> (such as <code>.husky</code>) covers only one worktree; <code>doctor</code> warns about that.</li>
+</ul>
+<p>A <code>post-commit</code> hook that queues a branch the moment you commit is mentioned in the plans as a possible addition. It does not exist.</p>
+
+<h2 id="gate">How the gate decides</h2>
+<p>Git gives the hook the remote's name and address, plus one line per thing being pushed: which branch, which commit. The gate judges every line. Git can only send a push whole or not at all, so <strong>one refused line refuses the whole push</strong>.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 530" role="img" aria-label="Decision flow of the pre-push gate for one pushed ref.">
+    <rect class="box2" x="14" y="16" width="190" height="126" rx="6"/>
+    <text class="b" x="28" y="40">Two overall rules</text>
+    <text class="s" x="28" y="62">One refused ref refuses</text><text class="s" x="28" y="78">the whole push.</text>
+    <text class="s" x="28" y="102">Any error while judging</text><text class="s" x="28" y="118">also refuses it.</text>
+
+    <rect class="box" x="230" y="16" width="380" height="50" rx="8"/><text class="b" x="420" y="38" text-anchor="middle">Is this remote exempted?</text><text class="s" x="420" y="55" text-anchor="middle">listed in git config land.allowRemote</text>
+    <path class="ln lg" d="M610 41H658" marker-end="url(#arg)"/><text class="s" x="634" y="34" text-anchor="middle">yes</text>
+    <rect class="g" x="660" y="16" width="206" height="50" rx="6"/><text class="b tg" x="763" y="38" text-anchor="middle">ALLOW</text><text class="s" x="763" y="55" text-anchor="middle">this remote is not gated</text>
+    <path class="ln" d="M420 66V90" marker-end="url(#ar)"/><text class="s" x="430" y="82">no</text>
+
+    <rect class="box" x="230" y="92" width="380" height="50" rx="8"/><text class="b" x="420" y="114" text-anchor="middle">Is it the target remote?</text><text class="s" x="420" y="131" text-anchor="middle">target.remote, recognised by name or by address</text>
+    <path class="ln lr" d="M610 117H658" marker-end="url(#arr)"/><text class="s" x="634" y="110" text-anchor="middle">no</text>
+    <rect class="r" x="660" y="92" width="206" height="50" rx="6"/><text class="b tr" x="763" y="114" text-anchor="middle">BLOCK</text><text class="s" x="763" y="131" text-anchor="middle">may be a side road to GitHub</text>
+    <path class="ln" d="M420 142V166" marker-end="url(#ar)"/><text class="s" x="430" y="158">yes</text>
+
+    <rect class="box" x="230" y="168" width="380" height="50" rx="8"/><text class="b" x="420" y="190" text-anchor="middle">A delete, or neither branch nor tag?</text><text class="s" x="420" y="207" text-anchor="middle">for example refs/notes/…</text>
+    <path class="ln lr" d="M610 193H658" marker-end="url(#arr)"/><text class="s" x="634" y="186" text-anchor="middle">yes</text>
+    <rect class="r" x="660" y="168" width="206" height="50" rx="6"/><text class="b tr" x="763" y="190" text-anchor="middle">BLOCK</text><text class="s" x="763" y="207" text-anchor="middle">branches are deleted on GitHub</text>
+    <path class="ln" d="M420 218V242" marker-end="url(#ar)"/><text class="s" x="430" y="234">no</text>
+
+    <rect class="box" x="230" y="244" width="380" height="50" rx="8"/><text class="b" x="420" y="266" text-anchor="middle">Is it a tag?</text><text class="s" x="420" y="283" text-anchor="middle">a name for one commit, such as v1.2.0</text>
+    <path class="ln la" d="M610 269H658" marker-end="url(#ara)"/><text class="s" x="634" y="262" text-anchor="middle">yes</text>
+    <rect class="a" x="660" y="244" width="206" height="50" rx="6"/><text class="b ta" x="763" y="264" text-anchor="middle">ALLOW only if new</text><text class="s" x="763" y="281" text-anchor="middle">and its commit is already there</text>
+    <path class="ln" d="M420 294V318" marker-end="url(#ar)"/><text class="s" x="430" y="310">no, a branch</text>
+
+    <rect class="box" x="230" y="320" width="380" height="50" rx="8"/><text class="b" x="420" y="342" text-anchor="middle">Is it the target branch itself?</text><text class="s" x="420" y="359" text-anchor="middle">develop only ever changes through a pull request</text>
+    <path class="ln lr" d="M610 345H658" marker-end="url(#arr)"/><text class="s" x="634" y="338" text-anchor="middle">yes</text>
+    <rect class="r" x="660" y="320" width="206" height="50" rx="6"/><text class="b tr" x="763" y="342" text-anchor="middle">BLOCK</text><text class="s" x="763" y="359" text-anchor="middle">always, recorded or not</text>
+    <path class="ln" d="M420 370V394" marker-end="url(#ar)"/><text class="s" x="430" y="386">no</text>
+
+    <rect class="acc" x="230" y="396" width="380" height="50" rx="8"/><text class="b" x="420" y="418" text-anchor="middle">Did git land record this as a handoff?</text><text class="s" x="420" y="435" text-anchor="middle">same branch, exactly this commit, handoff still open</text>
+    <path class="ln lr" d="M610 421H658" marker-end="url(#arr)"/><text class="s" x="634" y="414" text-anchor="middle">no</text>
+    <rect class="r" x="660" y="396" width="206" height="50" rx="6"/><text class="b tr" x="763" y="418" text-anchor="middle">BLOCK</text><text class="s" x="763" y="435" text-anchor="middle">“run git land add …”</text>
+    <path class="ln lg" d="M420 446V470" marker-end="url(#arg)"/><text class="s" x="430" y="462">yes</text>
+    <rect class="g" x="230" y="472" width="380" height="44" rx="6"/><text class="b tg" x="420" y="499" text-anchor="middle">ALLOW: this is git land's own push</text>
+  </svg>
+  </div>
+  <figcaption><b>The gate's decision for one pushed ref.</b> The last question is the heart of it. git land writes down “branch X may be set to commit Y” <em>before</em> it pushes. The gate then lets exactly that push through and nothing else. A branch that has moved by even one commit no longer matches.</figcaption>
+</figure>
+
+<p>The records the gate consults are rows in the <code>handoffs</code> table of <code>state.db</code>. A row is written <em>before</em> git land pushes anything, which is why its own pushes pass and yours do not.</p>
+
+<h2 id="locks">Why the hook is not a lock</h2>
+<p>The gate is a file on your own disk, run by your own Git. Anything that can push can also get around it:</p>
+<ul>
+  <li><code>git push --no-verify</code> skips every pre-push hook. AI coding agents know and use this flag.</li>
+  <li>The hook file can be deleted or edited, or <code>core.hooksPath</code> pointed at an empty folder.</li>
+  <li>A fresh clone of the repository has no hook at all.</li>
+  <li>The records the gate trusts sit in the same repository; whoever can write there can forge one.</li>
+</ul>
+<p>So the hook catches honest mistakes, instantly and with a helpful message. To actually <em>enforce</em> the flow you need one of two real locks. Neither is something git land sets up for you; both are documented in <code>docs/lock-options.md</code>.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 214" role="img" aria-label="A push passes the local hook, then credentials, then a GitHub ruleset.">
+    <rect class="box" x="16" y="86" width="124" height="56" rx="6"/><text class="b" x="78" y="110" text-anchor="middle">An agent</text><text class="s" x="78" y="128" text-anchor="middle">types git push</text>
+    <path class="ln" d="M140 114H188" marker-end="url(#ar)"/>
+    <rect class="todo" x="190" y="50" width="160" height="128" rx="8"/><text class="b" x="270" y="84" text-anchor="middle">pre-push hook</text><text class="s" x="270" y="106" text-anchor="middle">a file on your disk</text><text class="s" x="270" y="124" text-anchor="middle">stops honest mistakes</text><text class="h" x="270" y="158" text-anchor="middle">Guard rail</text>
+    <path class="ln x dash" d="M132 86C170 22 360 22 398 70" marker-end="url(#arx)"/><text class="s tx" x="266" y="22" text-anchor="middle">--no-verify walks around it</text>
+    <path class="ln" d="M350 114H398" marker-end="url(#ar)"/>
+    <rect class="g" x="400" y="50" width="160" height="128" rx="8"/><text class="b" x="480" y="84" text-anchor="middle">Lock 1</text><text class="s" x="480" y="106" text-anchor="middle">agents hold no</text><text class="s" x="480" y="124" text-anchor="middle">push credentials</text><text class="h" x="480" y="158" text-anchor="middle">On your machine</text>
+    <path class="ln" d="M560 114H608" marker-end="url(#ar)"/>
+    <rect class="g" x="610" y="50" width="160" height="128" rx="8"/><text class="b" x="690" y="84" text-anchor="middle">Lock 2</text><text class="s" x="690" y="106" text-anchor="middle">a GitHub ruleset</text><text class="s" x="690" y="124" text-anchor="middle">refuses the push</text><text class="h" x="690" y="158" text-anchor="middle">On GitHub</text>
+    <path class="ln" d="M770 114H798" marker-end="url(#ar)"/>
+    <rect class="box" x="800" y="86" width="66" height="56" rx="6"/><text class="b" x="833" y="119" text-anchor="middle">Repo</text>
+  </svg>
+  </div>
+  <figcaption><b>Three layers, only two of them strong.</b> Keep the hook in every case: it is the layer that explains, in one line and without a network round trip, what to do instead.</figcaption>
+</figure>
+
+<div class="cards">
+  <div class="card green"><h3>Lock 1: no push credentials</h3><p>Only the git land process holds a token that can push. Agents work with a read-only login or none. They never need the network: they commit locally and run <code>git land add</code>.</p><p><strong>Trade-off:</strong> strongest, and nothing changes on GitHub. But an agent running as the same user, with the same home folder or keychain, can read the token.</p></div>
+  <div class="card green"><h3>Lock 2: a GitHub ruleset</h3><p>GitHub itself refuses to create or update branches for anyone except git land's own identity, and requires pull requests for <code>develop</code>, <code>staging</code> and <code>main</code>.</p><p><strong>Trade-off:</strong> enforced on the server whatever happens locally. Needs admin rights; on private repositories it needs a paid plan.</p></div>
+</div>
+<p>Using both is reasonable: lock 1 keeps agents from pushing at all, lock 2 covers the day a token leaks.</p>
+
+<h2 id="check">What happens during one check</h2>
+<p>This is the core of the working half: <code>src/engine/</code>. The same pipeline runs for <code>git land check</code> and for every entry the worker takes from the queue.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 400" role="img" aria-label="Pipeline of one check: scratch checkout, preflight, cache lookup, run act, classify, aggregate and store.">
+    <g>
+      <circle class="fx" cx="34" cy="38" r="13"/><text class="b w" x="34" y="43" text-anchor="middle">1</text>
+      <rect class="box" x="62" y="14" width="370" height="48" rx="6"/><text class="b" x="78" y="35">Scratch checkout</text><text class="s" x="78" y="52">a private clone at exactly the commit to test</text>
+      <text class="s" x="460" y="42">Your own working folder is never used.</text>
+    </g>
+    <path class="ln" d="M247 62V76" marker-end="url(#ar)"/>
+    <g>
+      <circle class="fx" cx="34" cy="102" r="13"/><text class="b w" x="34" y="107" text-anchor="middle">2</text>
+      <rect class="box" x="62" y="78" width="370" height="48" rx="6"/><text class="b" x="78" y="99">Preflight</text><text class="s" x="78" y="116">read the workflow files; no Docker involved</text>
+      <rect class="a" x="460" y="91" width="78" height="22" rx="11"/><text class="s ta" x="499" y="106" text-anchor="middle">unknown</text><text class="s" x="548" y="106">only. Never green, never red.</text>
+    </g>
+    <path class="ln" d="M247 126V140" marker-end="url(#ar)"/>
+    <g>
+      <circle class="fx" cx="34" cy="166" r="13"/><text class="b w" x="34" y="171" text-anchor="middle">3</text>
+      <rect class="box" x="62" y="142" width="370" height="48" rx="6"/><text class="b" x="78" y="163">Look in the cache</text><text class="s" x="78" y="180">same files and same settings tested before?</text>
+      <text class="s" x="460" y="170">If so: return the stored answer, run nothing.</text>
+    </g>
+    <path class="ln" d="M247 190V204" marker-end="url(#ar)"/>
+    <g>
+      <circle class="fx" cx="34" cy="230" r="13"/><text class="b w" x="34" y="235" text-anchor="middle">4</text>
+      <rect class="acc" x="62" y="206" width="370" height="48" rx="6"/><text class="b" x="78" y="227">Run act, once, for all jobs</text><text class="s" x="78" y="244">with a time limit, a full log, and the machine lock</text>
+      <rect class="a" x="460" y="219" width="78" height="22" rx="11"/><text class="s ta" x="499" y="234" text-anchor="middle">unknown</text><text class="s" x="548" y="234">if Docker, act or the clock fails</text>
+    </g>
+    <path class="ln" d="M247 254V268" marker-end="url(#ar)"/>
+    <g>
+      <circle class="fx" cx="34" cy="294" r="13"/><text class="b w" x="34" y="299" text-anchor="middle">5</text>
+      <rect class="box" x="62" y="270" width="370" height="48" rx="6"/><text class="b" x="78" y="291">Classify</text><text class="s" x="78" y="308">turn act's line-by-line output into one status per job</text>
+      <rect class="g" x="460" y="283" width="66" height="22" rx="11"/><text class="s tg" x="493" y="298" text-anchor="middle">green</text>
+      <rect class="r" x="534" y="283" width="56" height="22" rx="11"/><text class="s tr" x="562" y="298" text-anchor="middle">red</text>
+      <rect class="a" x="598" y="283" width="78" height="22" rx="11"/><text class="s ta" x="637" y="298" text-anchor="middle">unknown</text>
+      <text class="s" x="686" y="298">per job</text>
+    </g>
+    <path class="ln" d="M247 318V332" marker-end="url(#ar)"/>
+    <g>
+      <circle class="fx" cx="34" cy="358" r="13"/><text class="b w" x="34" y="363" text-anchor="middle">6</text>
+      <rect class="box" x="62" y="334" width="370" height="48" rx="6"/><text class="b" x="78" y="355">Combine and store</text><text class="s" x="78" y="372">any red: red. Else any unknown: unknown. Else green.</text>
+      <text class="s" x="460" y="362">One answer for the branch. Saved if it is repeatable.</text>
+    </g>
+  </svg>
+  </div>
+  <figcaption><b>One check, six stages.</b> Notice how many stages can say “unknown” and how few can say “green”: only stage 5, and only with positive proof.</figcaption>
+</figure>
+
+<h3>Stage 2, preflight: problems visible before running</h3>
+<p>Some things cannot be judged from <code>act</code>'s output at all, because <code>act</code> does not report them. A missing secret is the clearest case: <code>act</code> silently passes an empty text, and the job then either passes anyway or fails like an ordinary test. Either result would be a lie. So before running, git land reads the workflow files itself and marks such jobs unknown in advance:</p>
+<ul>
+  <li>the job's <code>runs-on</code> label has no image configured (<code>unsupported-runner</code>);</li>
+  <li>it uses a secret or variable this machine does not provide (<code>missing-secret</code>);</li>
+  <li>it asks for a GitHub identity token (<code>oidc</code>);</li>
+  <li>it calls a workflow from another repository (<code>reusable-remote</code>);</li>
+  <li>two jobs would be indistinguishable in the output (<code>ambiguous-job</code>);</li>
+  <li>the workflow file cannot be read reliably (<code>workflow-unreadable</code>).</li>
+</ul>
+<p>Marked jobs do not stop the others from running. If <em>every</em> job is marked, <code>act</code> is not started at all, which costs no Docker time.</p>
+
+<h3>Stage 4, the run</h3>
+<p>One <code>act</code> invocation runs all jobs, started roughly like this:</p>
+<pre><code>act pull_request --json --rm --pull=false --action-offline-mode \
+    -P ubuntu-latest=&lt;image&gt;            <span class="c"># one per configured label</span>
+    -s GITHUB_TOKEN=                    <span class="c"># blank, unless pass_github_token is on</span>
+    -e .git/land/events/&lt;id&gt;.json       <span class="c"># a made-up pull request aimed at your target branch</span>
+    --action-cache-path … --cache-server-path … \
+    --artifact-server-path … --artifact-server-port &lt;free port&gt;</code></pre>
+<p>It runs in its own process group so that a timeout can stop it and everything it started. The complete output goes to <code>.git/land/logs/</code>. Flags that would undermine the result (<code>-j</code>, <code>--matrix</code>, <code>-n</code>, <code>--bind</code>) are deliberately never used.</p>
+
+<h3>Stage 5, the classifier: distrust by default</h3>
+<p>The classifier's rule is simple to state: <strong>a job is green only when <code>act</code> printed an explicit “job succeeded” line for it, exactly once per variant, and nothing else in the run contradicts it.</strong> Everything else is unknown, unless there is clear proof of a real test failure, which is red.</p>
+<p>That strictness comes from experiments recorded in <code>docs/act-findings.md</code>. Some of what they found:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>What <code>act</code> does</th><th>How a naive tool would read it</th><th>What git land says</th></tr></thead>
+<tbody>
+<tr><td>A macOS job: prints one info line, exits with “success”</td><td>Green</td><td><span class="chip amber">unknown</span></td></tr>
+<tr><td>A job skipped by its <code>if:</code>: prints nothing at all</td><td>Green (no failure seen)</td><td><span class="chip amber">unknown</span> or skipped</td></tr>
+<tr><td>A missing secret the job tolerates: job passes</td><td>Green</td><td><span class="chip amber">unknown</span> (preflight)</td></tr>
+<tr><td>A missing secret the job needs: job fails</td><td>Red</td><td><span class="chip amber">unknown</span> (preflight)</td></tr>
+<tr><td>The run is killed by the timeout: reports a failed step</td><td>Red</td><td><span class="chip amber">unknown</span></td></tr>
+<tr><td>Docker is down: exits with “failure”</td><td>Red</td><td><span class="chip amber">unknown</span></td></tr>
+<tr><td>A real test fails in a step of your workflow</td><td>Red</td><td><span class="chip red">red</span></td></tr>
+</tbody></table></div>
+<p>The message patterns the classifier looks for are data, not code: <code>src/engine/rules.json</code>, compiled into the program. When a new <code>act</code> version words something differently, the fix is a line in that file.</p>
+
+<h3>Stage 6, the cache</h3>
+<p>A stored result is keyed by the <em>content</em> being tested (Git's “tree” id, not the commit id, so identical code is never tested twice) plus everything else that could change the answer: the <code>act</code> version, the event, the runner images, the names and fingerprints of the secret files, the token setting, and the classifier's own version. Results caused by the machine or the moment (a timeout, Docker being down) are never stored.</p>
+
+<h2 id="isolation">Isolation: never touching your files</h2>
+<p>People and agents keep working while their branches are tested. So a test must never run in anyone's working folder: <code>act</code> copies the folder exactly as it lies on disk, half-finished edits included.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 250" role="img" aria-label="Checks run in a scratch clone, not in your worktrees.">
+    <rect class="zone" x="16" y="16" width="310" height="218" rx="8"/>
+    <text class="h" x="30" y="38">Your repository</text>
+    <rect class="box" x="36" y="50" width="270" height="34" rx="5"/><text x="171" y="72" text-anchor="middle">main checkout</text>
+    <rect class="box" x="36" y="92" width="270" height="34" rx="5"/><text x="171" y="114" text-anchor="middle">worktree of agent/fix-1</text>
+    <rect class="box" x="36" y="134" width="270" height="34" rx="5"/><text x="171" y="156" text-anchor="middle">worktree of agent/fix-2</text>
+    <text class="s" x="171" y="194" text-anchor="middle">People and agents keep working here.</text>
+    <text class="s" x="171" y="212" text-anchor="middle">git land only reads commits from it.</text>
+    <path class="ln x" d="M326 125H416" marker-end="url(#arx)"/><text class="s" x="371" y="112" text-anchor="middle">copy of one</text><text class="s" x="371" y="144" text-anchor="middle">commit</text>
+    <rect class="acc" x="418" y="44" width="236" height="162" rx="8"/>
+    <text class="b" x="536" y="72" text-anchor="middle">Scratch checkout</text>
+    <text class="s" x="536" y="96" text-anchor="middle">its own complete .git folder</text>
+    <text class="s" x="536" y="114" text-anchor="middle">exactly one commit, no local edits</text>
+    <text class="s" x="536" y="132" text-anchor="middle">no remote, no branches, no hooks</text>
+    <text class="s" x="536" y="150" text-anchor="middle">deleted when the check ends</text>
+    <text class="m" x="536" y="186" text-anchor="middle">.git/land/worktrees/w-…</text>
+    <path class="ln" d="M654 125H702" marker-end="url(#ar)"/>
+    <rect class="box" x="704" y="70" width="160" height="110" rx="8"/><text class="b" x="784" y="100" text-anchor="middle">Docker container</text><text class="s" x="784" y="122" text-anchor="middle">act copies the</text><text class="s" x="784" y="140" text-anchor="middle">scratch folder in</text><text class="s" x="784" y="158" text-anchor="middle">and runs the jobs</text>
+  </svg>
+  </div>
+  <figcaption><b>Where a check really runs.</b> The scratch checkout shares the repository's stored data through hard links, so making one is cheap in time and disk space.</figcaption>
+</figure>
+
+<p>The folder is called <code>worktrees/</code>, but the copies are full <strong>clones</strong>, not Git worktrees. That is a correction made after testing: in a Git worktree the <code>.git</code> entry is a small file pointing at a path on your computer. Inside the Docker container that path does not exist, so any test step that runs a <code>git</code> command fails, and the branch would look red for no reason. A clone has a real <code>.git</code> folder and avoids the problem.</p>
+<p>The scratch clone has no remote and no branches, so nothing in it can be pushed anywhere by accident. It is not registered in your repository: <code>git worktree list</code> and your refs look exactly as before.</p>
+
+<h2 id="queue">The queue and the worker</h2>
+<p>The queue is one table in a small database file. Each row is one branch at one commit, in one of the <a href="usage.html#lifecycle">states</a>. Three rules make it dependable:</p>
+<ul>
+  <li><strong>An entry belongs to a commit, not just a branch.</strong> Before the worker stores a result it checks that the branch still points at the commit it tested. If the branch moved meanwhile, the result is discarded and the entry is queued again at the new commit. You cannot end up with a green verdict for code that is no longer there.</li>
+  <li><strong>One piece of code changes states.</strong> Every state change goes through a single function that knows which moves are allowed (<code>State::can_transition</code>). A “green” verdict is never invented by any other path.</li>
+  <li><strong>Claims are atomic.</strong> When several worker threads, or several <code>git land work</code> processes, look for work at once, the database guarantees each entry is taken by exactly one of them.</li>
+</ul>
+
+<h3>Surviving crashes</h3>
+<p>Every running worker holds an operating-system lock on a small file in <code>.git/land/workers/</code>. The operating system releases that lock the instant the process dies, for whatever reason. So “is that worker still alive?” has an exact answer. The next worker to start looks for entries and scratch folders whose owner is dead, queues the entries again and deletes the folders. After three interrupted attempts on the same commit an entry is stored as unknown, so a check that reliably crashes cannot loop forever.</p>
+
+<h2 id="batch">How a batch is assembled</h2>
+<p>The <strong>pool</strong> is every entry that is green and not held, ordered by when it turned green. When a trigger fires (or you type <code>git land go</code>), the batch module takes the assembly lock and does this:</p>
+<ol>
+  <li><strong>Fetch</strong> the target branch. If that fails, what is known locally is used and the batch says so.</li>
+  <li><strong>Merge</strong> the pooled <em>commits</em> (never the branch names, which may have moved) one by one in a scratch checkout, each with a real merge commit. Author and dates of those merge commits are fixed, so the same combination always produces the same commit ids, and therefore the same cache key.</li>
+  <li><strong>Final run</strong>: the verdict engine on the merged result.</li>
+  <li>Green: create <code>land/batch-N</code>, mark the batch <code>ready</code> and the members <code>batched</code>, all in one database transaction. Red: bisect.</li>
+</ol>
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 262" role="img" aria-label="Bisecting a red batch of four branches: test everything, test the first half, grow the prefix, repeat the red run, drop the culprit.">
+    <text class="h" x="20" y="22">What is tested</text><text class="h" x="330" y="22">Branches in the merge, oldest first</text><text class="h" x="672" y="22">Answer</text>
+    <text x="20" y="60">1. Final run on everything</text>
+    <rect class="r" x="330" y="42" width="70" height="28" rx="4"/><text class="b" x="365" y="61" text-anchor="middle">A</text><rect class="r" x="410" y="42" width="70" height="28" rx="4"/><text class="b" x="445" y="61" text-anchor="middle">B</text><rect class="r" x="490" y="42" width="70" height="28" rx="4"/><text class="b" x="525" y="61" text-anchor="middle">C</text><rect class="r" x="570" y="42" width="70" height="28" rx="4"/><text class="b" x="605" y="61" text-anchor="middle">D</text>
+    <text class="s tr" x="672" y="60">red: someone breaks it</text>
+    <text x="20" y="104">2. Test the first half</text>
+    <rect class="g" x="330" y="86" width="70" height="28" rx="4"/><text class="b" x="365" y="105" text-anchor="middle">A</text><rect class="g" x="410" y="86" width="70" height="28" rx="4"/><text class="b" x="445" y="105" text-anchor="middle">B</text><rect class="box2" x="490" y="86" width="70" height="28" rx="4"/><text class="s" x="525" y="105" text-anchor="middle">C</text><rect class="box2" x="570" y="86" width="70" height="28" rx="4"/><text class="s" x="605" y="105" text-anchor="middle">D</text>
+    <text class="s tg" x="672" y="104">green: look further on</text>
+    <text x="20" y="148">3. Grow the prefix</text>
+    <rect class="g" x="330" y="130" width="70" height="28" rx="4"/><text class="b" x="365" y="149" text-anchor="middle">A</text><rect class="g" x="410" y="130" width="70" height="28" rx="4"/><text class="b" x="445" y="149" text-anchor="middle">B</text><rect class="g" x="490" y="130" width="70" height="28" rx="4"/><text class="b" x="525" y="149" text-anchor="middle">C</text><rect class="box2" x="570" y="130" width="70" height="28" rx="4"/><text class="s" x="605" y="149" text-anchor="middle">D</text>
+    <text class="s tg" x="672" y="148">green: so D tips it over</text>
+    <text x="20" y="192">4. Repeat the red run, no cache</text>
+    <rect class="r" x="330" y="174" width="70" height="28" rx="4"/><text class="b" x="365" y="193" text-anchor="middle">A</text><rect class="r" x="410" y="174" width="70" height="28" rx="4"/><text class="b" x="445" y="193" text-anchor="middle">B</text><rect class="r" x="490" y="174" width="70" height="28" rx="4"/><text class="b" x="525" y="193" text-anchor="middle">C</text><rect class="r" x="570" y="174" width="70" height="28" rx="4"/><text class="b" x="605" y="193" text-anchor="middle">D</text>
+    <text class="s tr" x="672" y="192">red again: not a flaky test</text>
+    <text x="20" y="236">5. D is held as red; the rest goes</text>
+    <rect class="g" x="330" y="218" width="70" height="28" rx="4"/><text class="b" x="365" y="237" text-anchor="middle">A</text><rect class="g" x="410" y="218" width="70" height="28" rx="4"/><text class="b" x="445" y="237" text-anchor="middle">B</text><rect class="g" x="490" y="218" width="70" height="28" rx="4"/><text class="b" x="525" y="237" text-anchor="middle">C</text><rect class="todo" x="570" y="218" width="70" height="28" rx="4"/><text class="s tr" x="605" y="237" text-anchor="middle">D</text>
+    <text class="s tg" x="672" y="236">ready: A, B, C are the batch</text>
+  </svg>
+  </div>
+  <figcaption><b>Bisecting.</b> The tool looks for the shortest run of branches that is red. The branch that turns a green prefix red is the culprit. Step 5 costs no extra run: A+B+C was already tested in step 3, and the same merged content is never tested twice.</figcaption>
+</figure>
+<ul>
+  <li><strong>No green prefix at all?</strong> Then the target branch alone is tested. If <code>develop</code> itself is red, nobody is blamed and the pool is left as it is.</li>
+  <li><strong>Several culprits</strong> are found one after another: drop one, merge the rest again, test, bisect again if needed, up to <code>batch.max_bisect_rounds</code> runs.</li>
+  <li><strong>An unknown run anywhere</strong> ends the search without blame. The tool never guesses a culprit.</li>
+  <li><strong>The pool changed underneath</strong> (a member moved or was removed while <code>act</code> was running)? The batch is not stored and the assembly starts over, at most three times. Results are cached by content, so nothing is tested twice.</li>
+  <li><strong>Crash safety:</strong> a batch touches the queue in one transaction, at the very end. A process that dies earlier leaves a batch marked <code>assembling</code> and nothing else; the next assembly discards it.</li>
+</ul>
+
+<h2 id="runner">The background runner</h2>
+<p><code>git land run</code> adds no logic of its own. It calls the same entry points the commands call, in a loop, and writes down what changed.</p>
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 186" role="img" aria-label="The runner loop: pick up branches, check, evaluate triggers and assemble, handoff step, log and sleep, then again.">
+    <text class="h" x="96" y="34" text-anchor="middle">main thread</text><text class="h" x="268" y="34" text-anchor="middle">check lane</text><text class="h" x="440" y="34" text-anchor="middle">trigger lane</text><text class="h" x="612" y="34" text-anchor="middle">main thread</text><text class="h" x="784" y="34" text-anchor="middle">main thread</text>
+    <rect class="box" x="20" y="46" width="152" height="62" rx="6"/><text class="b" x="96" y="72" text-anchor="middle">Pick up</text><text class="s" x="96" y="92" text-anchor="middle">quiet agent/* branches</text>
+    <path class="ln" d="M172 77H190" marker-end="url(#ar)"/>
+    <rect class="box" x="192" y="46" width="152" height="62" rx="6"/><text class="b" x="268" y="72" text-anchor="middle">Check</text><text class="s" x="268" y="92" text-anchor="middle">act on queued entries</text>
+    <path class="ln" d="M344 77H362" marker-end="url(#ar)"/>
+    <rect class="box" x="364" y="46" width="152" height="62" rx="6"/><text class="b" x="440" y="72" text-anchor="middle">Batch</text><text class="s" x="440" y="92" text-anchor="middle">triggers, assembly</text>
+    <path class="ln" d="M516 77H534" marker-end="url(#ar)"/>
+    <rect class="acc" x="536" y="46" width="152" height="62" rx="6"/><text class="b" x="612" y="72" text-anchor="middle">Handoff step</text><text class="s" x="612" y="92" text-anchor="middle">push, PRs, follow</text>
+    <path class="ln" d="M688 77H706" marker-end="url(#ar)"/>
+    <rect class="box" x="708" y="46" width="152" height="62" rx="6"/><text class="b" x="784" y="72" text-anchor="middle">Log, then sleep</text><text class="s" x="784" y="92" text-anchor="middle">runner.log</text>
+    <path class="ln" d="M784 108V146H96V112" marker-end="url(#ar)"/>
+    <text class="s" x="440" y="168" text-anchor="middle">again every watch.poll_seconds (10 s by default)</text>
+  </svg>
+  </div>
+  <figcaption><b>One iteration.</b> Checking and batching run in their own threads (“lanes”), so a long <code>act</code> run never stops pickup, the handoff or the log. With <code>--once</code> the main thread waits for each lane, which makes one iteration exactly this sequence.</figcaption>
+</figure>
+<ul>
+  <li><strong>The log is a diff, not a diary of actions.</strong> The runner compares the queue, batch and handoff tables with what it saw last time and logs the differences. So a branch you added by hand, or a batch someone closed with <code>go</code>, shows up in <code>runner.log</code> exactly once too.</li>
+  <li><strong>Pickup remembers.</strong> When a commit was first seen is kept in <code>runner-seen.json</code>, so a restart neither restarts nor shortens the settle time. A branch already handled at its current commit is never checked twice.</li>
+  <li><strong>The state lock is held only for moments</strong>, never while git merges, <code>act</code> runs or <code>gh</code> is called. That is why <code>add</code> and <code>status</code> answer at once while the runner is busy.</li>
+  <li><strong>On start</strong> it cleans up after a previous crash: leftover scratch folders, interrupted checks, half-assembled batches, then one handoff step to resume open pull requests.</li>
+  <li><strong>As a service</strong> (<code>--install</code>) it gets a <code>PATH</code> that contains the folders where <code>git</code>, <code>docker</code>, <code>act</code> and <code>gh</code> were found at install time, because service managers start programs with almost no <code>PATH</code>. If you later move one of those tools, install again.</li>
+</ul>
+
+<h2 id="learning">Learning: skip list and drift</h2>
+<p>The learning module watches results and has exactly one way to influence a check: it can tell the verdict engine “answer unknown for this job”. It cannot produce a green or a red.</p>
+<div class="table-scroll"><table>
+<thead><tr><th></th><th>Skip list</th><th>Drift demotion</th></tr></thead>
+<tbody>
+<tr><td>Learned from</td><td>Local checks: a job <code>act</code> really ran, unknown for the same reason, on different content</td><td>GitHub's result for a batch pull request, compared job by job with the batch's final local run</td></tr>
+<tr><td>Purpose</td><td>Save Docker time</td><td>Stop believing a local green that GitHub keeps contradicting</td></tr>
+<tr><td>Tied to</td><td>The exact workflow file content and the <code>act</code> version</td><td>The job</td></tr>
+<tr><td>Ends when</td><td>The workflow or <code>act</code> changes, after <code>skip_retry_days</code>, or <code>skips clear</code></td><td>Only <code>git land skips clear</code></td></tr>
+<tr><td>When in doubt</td><td>Fails open: the job is simply tried for real</td><td>Fails closed: an unreadable table is an error, not a green</td></tr>
+</tbody></table></div>
+<p>Matching a GitHub check to a local job is done by name, with five rules from strict to loose (job name, <code>workflow / job</code>, job key, a matrix leg, a job of a called workflow). A check that fits no local job, or more than one, is filed as “unmatched” and reported; the matcher never guesses, and unmatched failures demote nobody.</p>
+<p>With <code>learning.red_sample_rate</code> above zero, a share of locally <em>red</em> branches is sent to GitHub anyway. If GitHub passes one, that is a “false red”: it is counted in <code>git land report</code> and changes nothing else.</p>
+
+<h2 id="state">Where things are stored</h2>
+<p>All state lives in <code>&lt;common git folder&gt;/land/</code>, which for a normal repository is <code>.git/land/</code>. It is never committed and never pushed. The folder layout is shown in <a href="getting-started.html#own-repo">the setup guide</a>. The database, <code>state.db</code>, is SQLite, a database that is just a single file. Its tables:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Table</th><th>Holds</th><th>Written by</th></tr></thead>
+<tbody>
+<tr><td><code>queue_entries</code></td><td>One row per queued branch: commit, state, verdict, reason, failing job and step, log path</td><td>queue</td></tr>
+<tr><td><code>queue_checks</code></td><td>A history line for every finished check</td><td>worker</td></tr>
+<tr><td><code>engine_results</code></td><td>The result cache</td><td>verdict engine</td></tr>
+<tr><td><code>handoffs</code></td><td>“Branch X may be pushed at commit Y”, and how far that handoff got</td><td>handoff</td></tr>
+<tr><td><code>pr_checks</code></td><td>What GitHub's runners answered per job</td><td>handoff</td></tr>
+<tr><td><code>batches</code>, <code>batch_members</code>, <code>batch_checks</code></td><td>Every batch, who was in it and what became of each member, and a log of every combination that was tested</td><td>batch</td></tr>
+<tr><td><code>learning_*</code> (seven tables)</td><td>Observations per job, the skip list, local-versus-GitHub comparisons, demotions</td><td>learning</td></tr>
+<tr><td><code>schema_migrations</code>, <code>meta</code></td><td>Bookkeeping for upgrading the database between versions</td><td>state</td></tr>
+</tbody></table></div>
+
+<h3>Locks, of several kinds</h3>
+<p>“Lock” is used for unrelated things in this project. They are easy to confuse.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Lock</th><th>Where</th><th>Protects against</th></tr></thead>
+<tbody>
+<tr><td><strong>State lock</strong></td><td><code>.git/land/lock</code></td><td>Two git land processes changing the queue at the same moment. Held for milliseconds, never while <code>act</code> runs, so <code>add</code> and <code>status</code> stay responsive during a check.</td></tr>
+<tr><td><strong>Machine lock</strong></td><td><code>~/Library/Caches/git-land/act.lock</code> on macOS, <code>~/.cache/git-land/act.lock</code> on Linux</td><td>Two <code>act</code> runs on the same computer wrecking each other's containers. Shared by all repositories.</td></tr>
+<tr><td><strong>Assembly lock</strong></td><td><code>.git/land/batch.lock</code></td><td>Two batches being assembled at once. Held for the whole assembly.</td></tr>
+<tr><td><strong>Handoff lock</strong></td><td><code>.git/land/handoff.lock</code></td><td>Two processes pushing and opening pull requests at once. A second one simply returns “busy”.</td></tr>
+<tr><td><strong>Runner lock</strong></td><td><code>.git/land/runner.lock</code></td><td>Two background runners in one repository. Holds the runner's process id.</td></tr>
+<tr><td><strong>The “real locks”</strong></td><td>Your credentials setup, or GitHub's settings</td><td>Anyone pushing to GitHub around git land. <a href="#locks">See above.</a></td></tr>
+</tbody></table></div>
+
+<h2 id="handoff">The handoff</h2>
+<p>One function, <code>handoff::step</code>, does everything that involves GitHub. It is safe to call at any time and any number of times: the runner calls it in a loop; <code>go</code>, <code>retry</code> and <code>split</code> call it once. Only one process steps at a time.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 322" role="img" aria-label="Sequence of a handoff: record, push through the gate, open the pull request, read GitHub's result, merge.">
+    <rect class="acc" x="30" y="12" width="160" height="34" rx="6"/><text class="b" x="110" y="34" text-anchor="middle">git land</text>
+    <rect class="box" x="250" y="12" width="160" height="34" rx="6"/><text class="b" x="330" y="34" text-anchor="middle">state.db</text>
+    <rect class="box" x="470" y="12" width="160" height="34" rx="6"/><text class="b" x="550" y="34" text-anchor="middle">pre-push gate</text>
+    <rect class="box" x="690" y="12" width="160" height="34" rx="6"/><text class="b" x="770" y="34" text-anchor="middle">GitHub</text>
+    <path class="ln dash" d="M110 46V312"/><path class="ln dash" d="M330 46V312"/><path class="ln dash" d="M550 46V312"/><path class="ln dash" d="M770 46V312"/>
+    <text x="220" y="76" text-anchor="middle">1. write the record</text>
+    <path class="ln x" d="M110 84H328" marker-end="url(#arx)"/>
+    <text x="220" y="120" text-anchor="middle">2. git push</text>
+    <path class="ln x" d="M110 128H548" marker-end="url(#arx)"/>
+    <text class="s" x="440" y="146" text-anchor="middle">is it recorded?</text>
+    <path class="ln" d="M550 152H332" marker-end="url(#ar)"/>
+    <text class="s" x="660" y="168" text-anchor="middle">yes: let it through</text>
+    <path class="ln lg" d="M550 176H768" marker-end="url(#arg)"/>
+    <text x="220" y="204" text-anchor="middle">3. open the pull request</text>
+    <path class="ln x" d="M110 212H768" marker-end="url(#arx)"/>
+    <text x="220" y="246" text-anchor="middle">4. read GitHub's verdict</text>
+    <path class="ln" d="M770 254H112" marker-end="url(#ar)"/>
+    <text x="220" y="288" text-anchor="middle">5. merge, if allowed</text>
+    <path class="ln x" d="M110 296H768" marker-end="url(#arx)"/>
+  </svg>
+  </div>
+  <figcaption><b>Order of a handoff.</b> The record comes first, because the gate needs it. git land's own push is an ordinary <code>git push</code> and goes through the same gate as everyone else's. Every step is written so it can be repeated after a crash without pushing or opening anything twice.</figcaption>
+</figure>
+
+<p>One step does this, in order:</p>
+<ol>
+  <li><strong>Reconcile.</strong> Bring batches and queue entries in line with the handoff records, so a crash between “GitHub answered” and “the queue knows” heals. No network.</li>
+  <li><strong>Nothing to do? Stop.</strong> No call to <code>gh</code>, no call to the remote.</li>
+  <li><strong>Can it work at all?</strong> The gate must be installed and <code>gh</code> must be logged in. If not, nothing is sent, everything stays where it is, and the report says why.</li>
+  <li><strong>Ready batches</strong> are pushed and get their pull request.</li>
+  <li><strong>Unknown branches</strong> are pushed under their own name and get an ordinary, labelled pull request.</li>
+  <li><strong>Open pull requests are followed</strong> and GitHub's answer is <a href="usage.html#handoff">applied</a>.</li>
+  <li><strong>Pull requests of batches that were given up</strong> (retry, split) are closed with a comment that points to their replacement.</li>
+</ol>
+<div class="note">
+  <span class="label">One door to a push</span>
+  <p>A single function, <code>may_hand_off</code>, decides what may leave the machine, and what it returns is the only thing the handoff code will record and push. It clears a ready batch whose final run is green and whose integration branch is still exactly the recorded commit, and a branch whose own verdict is unknown (or green, after a split) at the commit its branch points to. Red, conflict, queued, being checked, or any entry with a red job: refused. There is no other road.</p>
+</div>
+<p>Every network failure becomes a warning, never a lost entry: records are written before anything is sent, every send can be repeated, and the next step resumes from the records.</p>
+<p>Rules the GitHub client keeps: it pushes one exact commit to one exact branch, never with force, never to the target branch, and it never opens a second pull request for the same branch. Text taken from the repository (branch names, commit messages) is treated as untrusted when it is put into a pull request body, so it cannot mention people or inject formatting.</p>
+
+<h2 id="source">Finding your way in the source</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Path</th><th>What is in it</th></tr></thead>
+<tbody>
+<tr><td><code>src/cli.rs</code>, <code>src/commands/</code></td><td>The command line; one file per command</td></tr>
+<tr><td><code>src/config.rs</code></td><td>Settings: defaults, loading, layering, validation</td></tr>
+<tr><td><code>src/repo.rs</code>, <code>context.rs</code>, <code>git.rs</code>, <code>clock.rs</code></td><td>Finding the repository, calling <code>git</code>, the single source of time</td></tr>
+<tr><td><code>src/state/</code></td><td>The state folder, the database and its upgrades, the state lock</td></tr>
+<tr><td><code>src/engine/</code></td><td><code>workflow.rs</code> reads YAML, <code>plan.rs</code> is preflight, <code>runner.rs</code> runs <code>act</code>, <code>classify.rs</code> + <code>rules.json</code> judge, <code>cache.rs</code> stores, <code>reason.rs</code> lists the reason codes</td></tr>
+<tr><td><code>src/queue.rs</code>, <code>worker.rs</code>, <code>worktree.rs</code></td><td>The queue and its state machine, the worker loop, scratch checkouts and crash cleanup</td></tr>
+<tr><td><code>src/handoff/</code></td><td><code>gate.rs</code> and <code>hook.rs</code> (the push gate), <code>records.rs</code>, <code>github.rs</code>, <code>body.rs</code>, <code>flow.rs</code> (submit and follow one handoff), <code>orchestrate.rs</code> (the step, retry, split), <code>workflows.rs</code>, <code>doctor.rs</code></td></tr>
+<tr><td><code>src/batch/</code></td><td><code>triggers.rs</code> (the pool and its triggers), <code>assemble.rs</code> (merge, final run, bisect), <code>store.rs</code> (batch tables and state machine)</td></tr>
+<tr><td><code>src/daemon/</code></td><td>The background runner: <code>pickup.rs</code>, <code>journal.rs</code> and <code>log.rs</code> (the runner log), <code>service.rs</code> (launchd / systemd)</td></tr>
+<tr><td><code>src/learning/</code>, <code>src/report.rs</code></td><td><code>skips.rs</code>, <code>drift.rs</code>, <code>matcher.rs</code> (which GitHub check is which local job); the savings report</td></tr>
+<tr><td><code>tests/</code></td><td>Integration tests on throwaway repositories, with scripted stand-ins for <code>act</code> and <code>gh</code>; 90+ recorded <code>act</code> runs in <code>tests/fixtures/act/</code></td></tr>
+<tr><td><code>plans/</code></td><td>The design, in eight short documents (00 to 07)</td></tr>
+<tr><td><code>docs/act-findings.md</code></td><td>What real <code>act</code> does, observed. The basis for every classifier rule.</td></tr>
+<tr><td><code>demo/</code></td><td>The practice repository generator and its verifier</td></tr>
+</tbody></table></div>
+<p>The module documentation at the top of each <code>mod.rs</code> is the precise reference for its rules; this page is the plain-language version.</p>
+
+<h3>How it is tested</h3>
+<p>The test suite needs neither Docker nor network access. A small script stands in for <code>act</code> and replays output that was recorded from real runs; another stands in for <code>gh</code>. Git repositories are created fresh for each test and thrown away. The clock can be pinned with <code>GIT_LAND_NOW</code>. That makes the tests fast and repeatable, with one consequence worth knowing: they prove the tool handles the <code>act</code> output that was recorded, not every output a future <code>act</code> might produce.</p>
+
+<div class="next"><a href="configuration.html">← Configuration</a><a href="limitations.html">Status & known limits →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

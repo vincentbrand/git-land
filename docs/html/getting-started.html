@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Requirements &amp; setup · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html" class="current" aria-current="page">Requirements & setup</a></li>
+<li><ul class="toc">
+<li><a href="#requirements">What you need</a></li>
+<li><a href="#install">Build and install</a></li>
+<li><a href="#test-drive">Test drive on the demo repository</a></li>
+<li><a href="#own-repo">Setting up a real repository</a></li>
+<li><a href="#rollout">A sensible rollout</a></li>
+<li><a href="#trouble">When setup goes wrong</a></li>
+</ul></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Requirements & setup</h1>
+<p class="lede">What has to be on your computer, how to build and install git land, a ten-minute test drive on the demo repository, and how to point it at a real project without locking yourself out.</p>
+
+<h2 id="requirements">What you need</h2>
+<p>git land does not test anything itself. It is a conductor: it asks other programs to do the work and judges what they report. So most of the requirements are those other programs.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 860 296" role="img" aria-label="git land calls git, act and gh. act needs Docker and runner images. gh talks to GitHub.">
+    <rect class="zone" x="20" y="14" width="820" height="204" rx="10"/>
+    <text class="h" x="700" y="36">Your computer</text>
+    <rect class="todo" x="40" y="30" width="160" height="34" rx="5"/><text class="s" x="120" y="51" text-anchor="middle">Rust 1.89+, only to build it</text>
+    <path class="ln dash" d="M120 64V86" marker-end="url(#ar)"/>
+    <rect class="acc" x="40" y="88" width="160" height="60" rx="6"/><text class="b" x="120" y="114" text-anchor="middle">git land</text><text class="s" x="120" y="132" text-anchor="middle">the conductor</text>
+    <path class="ln" d="M200 104C235 104 235 58 268 58" marker-end="url(#ar)"/>
+    <path class="ln" d="M200 118H268" marker-end="url(#ar)"/>
+    <path class="ln" d="M200 132C235 132 235 178 268 178" marker-end="url(#ar)"/>
+    <rect class="box" x="270" y="34" width="190" height="48" rx="5"/><text class="b" x="365" y="55" text-anchor="middle">git</text><text class="s" x="365" y="72" text-anchor="middle">reads branches, makes copies</text>
+    <rect class="box" x="270" y="94" width="190" height="48" rx="5"/><text class="b" x="365" y="115" text-anchor="middle">act</text><text class="s" x="365" y="132" text-anchor="middle">imitates a GitHub runner</text>
+    <rect class="box" x="270" y="154" width="190" height="48" rx="5"/><text class="b" x="365" y="175" text-anchor="middle">gh</text><text class="s" x="365" y="192" text-anchor="middle">GitHub's command-line tool</text>
+    <path class="ln" d="M460 118H518" marker-end="url(#ar)"/>
+    <rect class="box" x="520" y="94" width="140" height="48" rx="5"/><text class="b" x="590" y="115" text-anchor="middle">Docker</text><text class="s" x="590" y="132" text-anchor="middle">must be running</text>
+    <path class="ln" d="M660 118H688" marker-end="url(#ar)"/>
+    <rect class="box" x="690" y="94" width="134" height="48" rx="5"/><text class="b" x="757" y="115" text-anchor="middle">Runner images</text><text class="s" x="757" y="132" text-anchor="middle">you pick them</text>
+    <path class="ln x" d="M365 202V258H518" marker-end="url(#arx)"/>
+    <rect class="acc" x="520" y="236" width="200" height="44" rx="5"/><text class="b" x="620" y="255" text-anchor="middle">GitHub</text><text class="s" x="620" y="271" text-anchor="middle">pull requests and the final run</text>
+  </svg>
+  </div>
+  <figcaption><b>Who calls whom.</b> <code>act</code> starts each test job as a Docker container. The container is built from a “runner image”, a ready-made disk that stands in for GitHub's machine.</figcaption>
+</figure>
+
+<div class="table-scroll"><table>
+<thead><tr><th>You need</th><th>Why</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><strong>macOS or Linux</strong></td><td>The tool uses Unix features (shell hook, file locks, process groups)</td><td>Only macOS on Apple silicon has actually been tried. Linux is untested. Windows is not supported.</td></tr>
+<tr><td><strong>git</strong></td><td>Everything goes through the normal <code>git</code> command</td><td>2.38 or newer is what the demo scripts require.</td></tr>
+<tr><td><strong>Rust and Cargo</strong> 1.89+</td><td>To build the program. There is no ready-made download.</td><td>Install from <a href="https://rustup.rs">rustup.rs</a>. Not needed after the build.</td></tr>
+<tr><td><strong>Docker</strong>, running</td><td><code>act</code> runs every test job in a container</td><td>Installed is not enough: the Docker daemon must be up. <code>git land doctor</code> checks both.</td></tr>
+<tr><td><strong>act</strong></td><td>Runs your GitHub workflow locally</td><td><a href="https://github.com/nektos/act">nektos/act</a>. All rules were recorded against version 0.2.89. Other versions may print different messages; unknown messages become “unknown”, never green.</td></tr>
+<tr><td><strong>A runner image per label</strong></td><td>Tells <code>act</code> which image stands in for <code>ubuntu-latest</code> and friends</td><td>Without this <strong>every job is unknown</strong>. See <a href="#platforms">step 3</a>.</td></tr>
+<tr><td><strong>gh</strong>, logged in</td><td>Opens pull requests</td><td>Run <code>gh auth login</code> once. Local checks work without it, but nothing can be handed to GitHub; <code>doctor</code> warns.</td></tr>
+<tr><td><strong>A GitHub Actions workflow</strong></td><td>The thing being imitated</td><td>In <code>.github/workflows/</code>, and it must react to <code>pull_request</code>. No workflow for that event means the check is unknown (<code>no-jobs-for-event</code>).</td></tr>
+</tbody></table></div>
+
+<p>For the demo repository you also need <code>python3</code> 3.9+ and, to run its verifier, <code>node</code> 22+.</p>
+
+<h2 id="install">Build and install</h2>
+<pre><code><span class="c"># in the git-land source folder</span>
+cargo build --release
+cargo install --path .        <span class="c"># copies git-land to ~/.cargo/bin</span></code></pre>
+<p>That is the whole installation. Git has a simple convention: any program on your <code>PATH</code> named <code>git-something</code> can be run as <code>git something</code>. So once <code>git-land</code> is in <code>~/.cargo/bin</code> (and that folder is on your <code>PATH</code>, which rustup sets up), <code>git land</code> works in every repository.</p>
+<div class="note">
+  <span class="label">Small trap</span>
+  <p><code>git land --help</code> does not work: Git catches <code>--help</code> itself and looks for a manual page that does not exist. Use <code>git land -h</code> or <code>git-land --help</code>.</p>
+</div>
+
+<h2 id="test-drive">Test drive on the demo repository</h2>
+<p>The project ships a script that builds a small practice repository in which every outcome occurs: branches that pass, one that fails, one that cannot be judged locally. Everything stays on your disk; its “remote” is just another folder.</p>
+
+<ol class="steps">
+<li><h3>Fetch the two images and build the demo</h3>
+<pre><code>docker pull python:3.12-slim &amp;&amp; docker pull node:22-trixie-slim
+demo/create-demo-repo.sh ~/land-demo
+cd ~/land-demo/repo</code></pre>
+<p>The demo's <code>.actrc</code> tells <code>act</code> not to download images on its own, so pull them once first.</p></li>
+
+<li><h3>Set it up and check your tools</h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>~/land-demo/repo</span></div><pre><span class="p">$ </span><span class="cmd">git land init</span>
+config: ~/land-demo/repo/.git-land.toml (already exists, left unchanged)
+state:  ~/land-demo/repo/.git/land
+hook:   pre-push hook installed
+
+<span class="p">$ </span><span class="cmd">git land doctor</span>
+<span class="ok">ok  </span>  git                         git version 2.50.1 (Apple Git-155)
+<span class="ok">ok  </span>  docker                      Docker version 29.10.2, build 57d3ebd; daemon 29.10.2
+<span class="ok">ok  </span>  act                         act version 0.2.89 (act)
+<span class="ok">ok  </span>  act version                 act version 0.2.89
+<span class="ok">ok  </span>  runner image ubuntu-latest  node:22-trixie-slim
+<span class="ok">ok  </span>  GitHub token                blanked for local runs; jobs that use it are unknown
+<span class="ok">ok  </span>  gh                          gh version 2.106.0 (2026-11-25); logged in (token present, not verified with GitHub)
+<span class="ok">ok  </span>  hook                        pre-push gate installed (~/land-demo/repo/.git/hooks/pre-push)
+<span class="ok">ok  </span>  workflows                   1 workflow file(s); a batch starts at most one run per workflow</pre></div>
+<p>Every line should start with <code>ok</code>. A line starting with <code>FAIL</code> names what is missing and how to fix it.</p></li>
+
+<li><h3>Tell it that skipped jobs do not count</h3>
+<pre><code>printf '[act]\nif_skipped = "not-applicable"\n' &gt; .git/land/config.local.toml</code></pre>
+<p>The demo's workflow has two jobs that only apply to some branches. With the default setting, a job that is switched off by its own condition makes the whole branch “unknown”, and <strong>every demo branch comes back unknown</strong>. This line tells git land that such a job simply does not apply. <a href="configuration.html#if-skipped">The trade-off is explained here.</a></p></li>
+
+<li><h3>Queue some branches and check them</h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>~/land-demo/repo</span></div><pre><span class="p">$ </span><span class="cmd">for b in ok-1 ok-2 ok-3 broken-test needs-github; do git land add agent/$b; done</span>
+queued agent/ok-1 at 071da0b
+queued agent/ok-2 at 26cc1ec
+queued agent/ok-3 at b5249d3
+queued agent/broken-test at 888108d
+queued agent/needs-github at 377501b
+
+<span class="p">$ </span><span class="cmd">git land work</span>
+agent/ok-1 071da0b: <span class="ok">green</span>
+agent/ok-2 26cc1ec: <span class="ok">green</span>
+agent/ok-3 b5249d3: <span class="ok">green</span>
+agent/broken-test 888108d: <span class="bad">red</span>
+agent/needs-github 377501b: <span class="unk">unknown</span>
+checked 5: 3 green, 1 red, 1 unknown, 0 discarded</pre></div>
+<p>On the machine this manual was written on, these five took about 15 seconds. <code>git land work</code> empties the queue once; the background runner does the same continuously.</p></li>
+
+<li><h3>Look at the queue and the pool</h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>~/land-demo/repo</span></div><pre><span class="p">$ </span><span class="cmd">git land status</span>
+BRANCH              COMMIT   STATE    VERDICT  AGE  REASON
+agent/ok-1          071da0b  <span class="ok">green</span>    <span class="ok">green</span>    7s
+agent/ok-2          26cc1ec  <span class="ok">green</span>    <span class="ok">green</span>    6s
+agent/ok-3          b5249d3  <span class="ok">green</span>    <span class="ok">green</span>    4s
+agent/broken-test   888108d  <span class="bad">red</span>      <span class="bad">red</span>      2s   job `CI / test-python` failed at step `Test pylib`: …
+agent/needs-github  377501b  <span class="unk">unknown</span>  <span class="unk">unknown</span>  0s   job `CI / test-macos`: unsupported-runner: … (+1 more unknown job)
+
+pool:      3 branches, oldest first: agent/ok-1, agent/ok-2, agent/ok-3
+triggers:  commits 4/6, lines 78/200, age 7s/1h (against origin/develop)</pre></div>
+<p>Three green branches wait in the pool. None of the demo's triggers has been reached yet (4 of 6 commits, 78 of 200 lines).</p></li>
+
+<li><h3>Assemble a batch without sending it</h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>~/land-demo/repo</span></div><pre><span class="p">$ </span><span class="cmd">git land go --dry-run</span>
+batch 1 (dry run): land/batch-1 on origin/develop (caf1f35)
+trigger:   manual (`git land go`)
+branches:
+  merged    agent/ok-1  071da0b
+  merged    agent/ok-2  26cc1ec
+  merged    agent/ok-3  b5249d3
+final run: <span class="ok">green</span> (jobs: 5 green, 2 skipped)
+result:    would be ready: 3 branches merged and verified green
+dry run:   nothing was pushed and the queue is unchanged; look at the merge with `git log land/batch-1`</pre></div>
+<p>The three branches were merged into one and the combination was tested once more. Without <code>--dry-run</code> the batch would now be pushed and its pull request opened.</p></li>
+
+<li><h3>See the gate refuse a direct push</h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>~/land-demo/repo</span></div><pre><span class="p">$ </span><span class="cmd">git push origin agent/ok-1</span>
+<span class="bad">git-land: push to `origin` blocked by the pre-push gate. Nothing was sent.</span>
+  refs/heads/agent/ok-1 (071da0b): no handoff is recorded for this branch;
+  run `git land add agent/ok-1` and let git land check and send it
+error: failed to push some refs to '~/land-demo/origin.git'</pre></div></li>
+</ol>
+<div class="note">
+  <span class="label">Where the demo stops</span>
+  <p>The demo's “remote” is a folder on your disk, not GitHub. A real <code>git land go</code> there merges, tests and pushes the batch branch into that folder, then reports that <code>gh</code> cannot open a pull request because the remote is not a GitHub host. The batch stays <code>ready</code> and nothing is lost. To see pull requests, GitHub's result and <code>landed</code>, point git land at a real GitHub repository.</p>
+</div>
+<p>To start over</ol>
+<p>To start over with identical branches: <code>demo/create-demo-repo.sh --force ~/land-demo</code>.</p>
+
+<h2 id="own-repo">Setting up a real repository</h2>
+
+<div class="note warn" id="gate-warning">
+  <span class="label">Know this before you run init</span>
+  <p><code>git land init</code> installs the push gate. From then on a plain <code>git push</code> to your main remote is refused for everyone using that clone: branches reach GitHub through git land only. That is the point of the tool, but it changes how you work, so agree on it first.</p>
+  <p>To look before you leap, skip <code>init</code>: <code>git land check</code>, <code>add</code>, <code>work</code>, <code>status</code> and <code>go --dry-run</code> all work without it, with default settings and no gate. Nothing can be handed to GitHub until the gate is installed.</p>
+</div>
+
+<ol class="steps">
+<li><h3>Check the tools</h3>
+<pre><code>cd /path/to/your/repo
+git land doctor</code></pre>
+<p>Fix anything marked <code>FAIL</code>. A <code>warn</code> for <code>hook</code> is expected before <code>init</code>.</p></li>
+
+<li><h3>Create the settings file</h3>
+<p>Run <code>git land init</code>. It writes <code>.git-land.toml</code> in the repository root, creates the state folder and installs the push gate. Every key is optional, so an empty file is valid. Commit it, so every clone and every agent uses the same rules. If your batches should land somewhere other than <code>origin/develop</code>, set <code>[target]</code>. All keys are in <a href="configuration.html">Configuration</a>.</p></li>
+
+<li id="platforms"><h3>Map your runner labels to images</h3>
+<p>Your workflow says things like <code>runs-on: ubuntu-latest</code>. On GitHub that label means “one of GitHub's Ubuntu machines”. Locally, <em>you</em> must say which Docker image plays that role:</p>
+<pre><code><span class="c"># .git-land.toml</span>
+[act.platforms]
+ubuntu-latest = "catthehacker/ubuntu:act-latest"</code></pre>
+<p>If you already have an <code>.actrc</code> with <code>-P ubuntu-latest=…</code> lines, those are used and you can skip this. A job whose label has no image is reported unknown (<code>unsupported-runner</code>), on purpose: <code>act</code> would otherwise quietly run it on some other image and the result would mean nothing. Labels for macOS and Windows can never be mapped; those jobs are always unknown.</p>
+<p>Then download the image once (<code>docker pull …</code>). By default git land tells <code>act</code> not to pull on every check.</p></li>
+
+<li><h3>Give it the secrets your tests need (optional)</h3>
+<p>If a job reads <code>secrets.SOMETHING</code> and your machine does not provide it, that job is unknown (<code>missing-secret</code>). To provide secrets, put them in a file of <code>NAME=value</code> lines and point to it from the <strong>machine-local</strong> settings, never from the committed file:</p>
+<pre><code><span class="c"># &lt;repo&gt;/.git/land/config.local.toml   (never committed)</span>
+[act]
+secrets_file = "~/.config/git-land/my-project.secrets"</code></pre>
+<p>Think before doing this. Those secrets are handed to code from every branch you check, including branches written by an AI agent.</p></li>
+
+<li><h3>Check one branch, read-only</h3>
+<pre><code>git land check my-branch</code></pre>
+<p>This changes nothing in your repository. Look at how many jobs come back unknown and why. That number decides whether git land can pay off for this project. <a href="limitations.html#unknown-rate">Reading the unknown rate.</a></p></li>
+
+<li><h3>Log in to GitHub and check the workflow triggers</h3>
+<pre><code>gh auth login
+git land doctor</code></pre>
+<p><code>doctor</code> now also confirms that <code>gh</code> is logged in and reads your workflow files. If a workflow reacts to both <code>push</code> on every branch and <code>pull_request</code>, each batch would start <em>two</em> paid runs; <code>doctor</code> warns and the fix is to limit <code>push</code> to your long-lived branches:</p>
+<pre><code>on:
+  pull_request:
+  push:
+    branches: [develop, staging, main]</code></pre></li>
+
+<li><h3>Start the background runner</h3>
+<pre><code>git land run              <span class="c"># in a terminal, until you press Ctrl-C</span>
+git land run --install    <span class="c"># or: as a service that survives logout and restart</span></code></pre>
+<p>From here on, branches matching <code>watch.branches</code> (<code>agent/*</code> by default) are picked up, checked, batched and sent without any command. <code>--install</code> registers a launchd agent on macOS or a systemd user unit on Linux; <code>git land run --uninstall</code> removes it.</p></li>
+
+<li><h3>Choose a real lock</h3>
+<p>The gate stops honest mistakes; <code>git push --no-verify</code> walks past it. To make sure agents cannot push around git land, set up one of the <a href="architecture.html#locks">two locks</a>: no push credentials for agents, or a GitHub ruleset.</p></li>
+</ol>
+
+<h3>What appears on disk</h3>
+<div class="tree">your-repo/
+├── <span class="new">.git-land.toml</span>            <span class="d">settings, shared. Commit this.</span>
+├── .actrc                    <span class="d">optional. act's own settings; its -P lines are honoured.</span>
+├── .github/workflows/*.yml   <span class="d">your existing CI. Not modified.</span>
+└── .git/
+    ├── hooks/<span class="new">pre-push</span>        <span class="d">the push gate (only after init)</span>
+    └── <span class="new">land/</span>                 <span class="d">all tool state. Never committed, shared by every worktree.</span>
+        ├── state.db          <span class="d">the queue, results and handoff records (SQLite)</span>
+        ├── config.local.toml <span class="d">optional. Settings for this machine only.</span>
+        ├── logs/             <span class="d">full act output, one file per check; runner.log</span>
+        ├── worktrees/        <span class="d">private copies used during a check, removed afterwards</span>
+        ├── workers/          <span class="d">“I am alive” markers of running workers</span>
+        ├── events/, act/     <span class="d">files and caches handed to act</span>
+        ├── lock              <span class="d">makes sure only one process writes at a time</span>
+        └── batch.lock, handoff.lock, runner.lock   <span class="d">one assembly, one handoff, one runner at a time</span></div>
+<p>To remove git land from a repository: run <code>git land run --uninstall</code> if you installed the service, then delete <code>.git/land/</code>, <code>.git/hooks/pre-push</code> and <code>.git-land.toml</code>. Nothing else was changed.</p>
+
+<h2 id="rollout">A sensible rollout</h2>
+<p>The project's own plan for adopting it on a real repository is deliberately slow. Go back a stage whenever local and GitHub results disagree.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Stage</th><th>What you do</th><th>What you learn</th></tr></thead>
+<tbody>
+<tr><td>1. Read-only</td><td><code>git land check</code> only. Keep pushing the old way.</td><td>How many jobs are unknown, and whether local verdicts match GitHub's</td></tr>
+<tr><td>2. Dry run</td><td><code>git land go --dry-run</code>. Batches are assembled locally, nothing is pushed.</td><td>Whether batches hold together</td></tr>
+<tr><td>3. Live, small</td><td><code>init</code>, real handoff, small batches (<code>max_commits = 5</code>), no lock yet</td><td>Whether GitHub agrees with the local result</td></tr>
+<tr><td>4. Live, full</td><td>Normal batch size, the runner as a service, a real lock in place</td><td>The actual saving: <code>git land report</code></td></tr>
+</tbody></table></div>
+<p>Write down your GitHub runner minutes per week before stage 3. That before-and-after number is the only honest measure of whether this was worth it.</p>
+
+<h2 id="trouble">When setup goes wrong</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>You see</th><th>It means</th><th>Do this</th></tr></thead>
+<tbody>
+<tr><td class="wrap-code"><code>FAIL docker … the daemon is not reachable</code></td><td>Docker is installed but not running</td><td>Start Docker Desktop (or the Docker service) and run <code>doctor</code> again</td></tr>
+<tr><td class="wrap-code"><code>FAIL act … was not found</code></td><td><code>act</code> is not on your <code>PATH</code></td><td>Install it, or set <code>act.binary</code> to its full path in <code>config.local.toml</code></td></tr>
+<tr><td class="wrap-code">Every job: <code>no-platform-map</code></td><td>No runner image is configured anywhere</td><td>Add <code>[act.platforms]</code> (step 3 above)</td></tr>
+<tr><td class="wrap-code">Every branch is unknown, and the job named has an <code>if:</code></td><td>A conditional job did not apply, and the strict default treats that as “cannot tell”. The reason shown may be <code>skipped-by-condition</code>, <code>unsupported-runner</code> or <code>missing-secret</code>.</td><td>Read <a href="configuration.html#if-skipped">if_skipped</a> and decide</td></tr>
+<tr><td class="wrap-code"><code>infra-image-pull-failed</code></td><td>The image is not on your machine and pulling is off</td><td><code>docker pull &lt;image&gt;</code> once</td></tr>
+<tr><td class="wrap-code"><code>config: .git-land.toml:3: unknown field …</code></td><td>A typo in the settings. Unknown keys are errors on purpose.</td><td>Fix the key on the named line</td></tr>
+<tr><td class="wrap-code"><code>init</code> stops: a pre-push hook already exists</td><td>Another tool (husky, lefthook) owns the hook. git land never overwrites it.</td><td>Add <code>git-land hook pre-push "$@" || exit 1</code> as the first line of that hook, then run <code>init</code> again</td></tr>
+<tr><td class="wrap-code"><code>handoff: warning: batch 2 was not sent: `gh pr list` failed …</code></td><td><code>gh</code> is not logged in, or the remote is not a GitHub repository</td><td><code>gh auth login</code>. The batch stays <code>ready</code>; the next <code>git land go</code> or the runner sends it.</td></tr>
+<tr><td class="wrap-code">A second <code>git land run</code> exits with an error</td><td>One runner per repository; another is already running</td><td>Use the one that runs. <code>git land status</code> works alongside it.</td></tr>
+<tr><td class="wrap-code"><code>git land --help</code> shows “No manual entry”</td><td>Git intercepts <code>--help</code></td><td>Use <code>git land -h</code></td></tr>
+</tbody></table></div>
+
+<div class="next"><a href="index.html">← What git land is</a><a href="usage.html">Using it day to day →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

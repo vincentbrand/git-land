@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What git land is · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html" class="current" aria-current="page">What git land is</a></li>
+<li><ul class="toc">
+<li><a href="#problem">The problem it solves</a></li>
+<li><a href="#how">How it works, step by step</a></li>
+<li><a href="#verdicts">The three answers</a></li>
+<li><a href="#status">What is in the box</a></li>
+<li><a href="#not">What git land is not</a></li>
+<li><a href="#where-next">Where to go next</a></li>
+</ul></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>What git land is</h1>
+<p class="lede">git land is a small command-line tool that tests your code changes on your own computer first, bundles the ones that pass, and sends them to GitHub as <strong>one</strong> pull request. GitHub's paid test machines then run once per bundle, not once per change.</p>
+
+<div class="note">
+  <span class="label">How far it has been proven</span>
+  <p>Every part described in this manual is built and runs: local checks, the queue, batching, the handoff to GitHub, the background runner, the skip list, drift detection and the savings report. It has been exercised end to end on the project's demo repository. What it has not yet had is a long stretch on a real project against real GitHub. <a href="limitations.html">Status &amp; known limits</a> says exactly what was and was not verified.</p>
+</div>
+
+<h2 id="problem">The problem it solves</h2>
+<p>Most projects on GitHub have automatic tests, called <strong>CI</strong> (continuous integration). Every time someone proposes a change, GitHub starts a rented computer (a <strong>runner</strong>), runs the tests there, and bills by the minute.</p>
+<p>That was fine when a person produced a few changes a day. With AI coding agents, one project can receive dozens of small changes a day. Each one starts its own paid test run. Twenty small changes mean twenty bills, even when all twenty are fine.</p>
+
+<div class="note plain">
+  <span class="label">In everyday terms</span>
+  <p>Picture a toll bridge. Today every passenger drives across in their own car and pays the toll. git land checks each passenger's ticket at home, puts everyone with a valid ticket on one bus, and pays the toll once. Anyone whose ticket could not be checked at home still drives across alone, the old way. Anyone with a bad ticket stays home.</p>
+</div>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 880 322" role="img" aria-label="Before: every branch starts its own paid run. After: branches are checked locally and one batch starts one paid run.">
+    <rect class="zonef" x="10" y="10" width="405" height="302" rx="8"/>
+    <rect class="zonef" x="465" y="10" width="405" height="302" rx="8"/>
+    <text class="h" x="30" y="38">Today</text>
+    <text class="h" x="485" y="38">With git land</text>
+    <!-- left rows -->
+    <g>
+      <rect class="box" x="30" y="56" width="130" height="26" rx="13"/><text class="m" x="95" y="73" text-anchor="middle">agent/fix-1</text>
+      <rect class="box" x="30" y="94" width="130" height="26" rx="13"/><text class="m" x="95" y="111" text-anchor="middle">agent/fix-2</text>
+      <rect class="box" x="30" y="132" width="130" height="26" rx="13"/><text class="m" x="95" y="149" text-anchor="middle">agent/fix-3</text>
+      <rect class="box" x="30" y="170" width="130" height="26" rx="13"/><text class="m" x="95" y="187" text-anchor="middle">agent/fix-4</text>
+      <text class="s" x="95" y="220" text-anchor="middle">… and 16 more</text>
+      <path class="ln x" d="M160 69H262" marker-end="url(#arx)"/><path class="ln x" d="M160 107H262" marker-end="url(#arx)"/><path class="ln x" d="M160 145H262" marker-end="url(#arx)"/><path class="ln x" d="M160 183H262" marker-end="url(#arx)"/>
+      <rect class="acc" x="265" y="56" width="130" height="26" rx="4"/><text x="330" y="73" text-anchor="middle">paid run</text>
+      <rect class="acc" x="265" y="94" width="130" height="26" rx="4"/><text x="330" y="111" text-anchor="middle">paid run</text>
+      <rect class="acc" x="265" y="132" width="130" height="26" rx="4"/><text x="330" y="149" text-anchor="middle">paid run</text>
+      <rect class="acc" x="265" y="170" width="130" height="26" rx="4"/><text x="330" y="187" text-anchor="middle">paid run</text>
+      <text class="s" x="330" y="220" text-anchor="middle">… and 16 more</text>
+      <text class="b" x="212" y="268" text-anchor="middle">20 changes = 20 paid runs</text>
+      <text class="s" x="212" y="288" text-anchor="middle">Each change is tested alone, on rented machines.</text>
+    </g>
+    <!-- right -->
+    <g>
+      <rect class="box" x="485" y="56" width="120" height="26" rx="13"/><text class="m" x="545" y="73" text-anchor="middle">agent/fix-1</text>
+      <rect class="box" x="485" y="94" width="120" height="26" rx="13"/><text class="m" x="545" y="111" text-anchor="middle">agent/fix-2</text>
+      <rect class="box" x="485" y="132" width="120" height="26" rx="13"/><text class="m" x="545" y="149" text-anchor="middle">agent/fix-3</text>
+      <rect class="box" x="485" y="170" width="120" height="26" rx="13"/><text class="m" x="545" y="187" text-anchor="middle">agent/fix-4</text>
+      <text class="s" x="545" y="220" text-anchor="middle">… and 16 more</text>
+      <path class="ln lg" d="M605 69C625 69 620 110 640 110" marker-end="url(#arg)"/><path class="ln lg" d="M605 107C620 107 625 120 640 120" marker-end="url(#arg)"/><path class="ln lg" d="M605 145C620 145 625 132 640 132" marker-end="url(#arg)"/><path class="ln lg" d="M605 183C625 183 620 142 640 142" marker-end="url(#arg)"/>
+      <rect class="g" x="643" y="76" width="104" height="100" rx="6"/>
+      <text x="695" y="106" text-anchor="middle">Tested and</text><text x="695" y="124" text-anchor="middle">bundled on</text><text x="695" y="142" text-anchor="middle">your machine</text><text class="s tg" x="695" y="162" text-anchor="middle">free</text>
+      <path class="ln x" d="M747 126H771" marker-end="url(#arx)"/>
+      <rect class="acc" x="774" y="100" width="80" height="52" rx="4"/><text x="814" y="122" text-anchor="middle">1 paid</text><text x="814" y="140" text-anchor="middle">run</text>
+      <text class="b" x="667" y="268" text-anchor="middle">20 changes = 1 paid run</text>
+      <text class="s" x="667" y="288" text-anchor="middle">Plus one extra run for each change that could not be tested locally.</text>
+    </g>
+  </svg>
+  </div>
+  <figcaption><b>The idea in one picture.</b> The paid run on GitHub does not go away. It stays as the final check; it just happens far less often.</figcaption>
+</figure>
+
+<h2 id="how">How it works, step by step</h2>
+<ol class="steps">
+  <li><h3>A change is put in the waiting line</h3><p>Each change lives on its own <strong>branch</strong> (a named copy of the code with the change applied). Running <code>git land add</code> puts that branch in a queue. Nothing is sent anywhere.</p></li>
+  <li><h3>It is tested on your machine</h3><p>The tool makes a private copy of the branch and runs the project's normal GitHub tests on it, using a free program called <code>act</code> that imitates a GitHub runner inside Docker. Your own working files are never touched.</p></li>
+  <li><h3>It gets one of three answers</h3><p><span class="chip green">green</span> passed, <span class="chip red">red</span> failed, or <span class="chip amber">unknown</span> could not be tested properly here. See <a href="#verdicts">the three answers</a> below.</p></li>
+  <li><h3>Green changes are bundled</h3><p>Green branches wait in a pool. When the pool is big enough or old enough, they are merged into one combined branch and that combination is tested once more locally.</p></li>
+  <li><h3>One pull request goes to GitHub</h3><p>The combined branch is sent as a single pull request. GitHub runs its paid tests once for the whole bundle. When they pass and the pull request is merged, every branch in the bundle has landed.</p></li>
+</ol>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 900 640" role="img" aria-label="Flow: branches are queued, checked locally, sorted into green, red and unknown, and handed to GitHub as one batch.">
+    <rect class="zone" x="60" y="72" width="780" height="478" rx="10"/>
+    <text class="h" x="76" y="94">On your machine</text>
+    <rect class="box" x="225" y="14" width="140" height="26" rx="13"/><text class="m" x="295" y="31" text-anchor="middle">agent/feature-a</text>
+    <rect class="box" x="380" y="14" width="140" height="26" rx="13"/><text class="m" x="450" y="31" text-anchor="middle">agent/feature-b</text>
+    <rect class="box" x="535" y="14" width="140" height="26" rx="13"/><text class="m" x="605" y="31" text-anchor="middle">agent/feature-c</text>
+    <path class="ln" d="M450 40V98" marker-end="url(#ar)"/><text class="m" x="462" y="61">git land add</text>
+    <rect class="box" x="290" y="100" width="320" height="44" rx="5"/><text class="b" x="450" y="119" text-anchor="middle">Queue</text><text class="s" x="450" y="135" text-anchor="middle">the waiting line, one row per branch</text>
+    <path class="ln" d="M450 144V166" marker-end="url(#ar)"/>
+    <rect class="box" x="250" y="168" width="400" height="50" rx="5"/><text class="b" x="450" y="189" text-anchor="middle">Local check</text><text class="s" x="450" y="206" text-anchor="middle">act runs your CI jobs in Docker, on a private copy</text>
+    <path class="ln lg" d="M450 218V238H200V258" marker-end="url(#arg)"/>
+    <path class="ln lr" d="M450 218V258" marker-end="url(#arr)"/>
+    <path class="ln la" d="M450 218V238H700V258" marker-end="url(#ara)"/>
+    <rect class="g" x="90" y="260" width="220" height="56" rx="5"/><text class="b tg" x="200" y="283" text-anchor="middle">GREEN</text><text class="s" x="200" y="301" text-anchor="middle">every job ran and passed</text>
+    <rect class="r" x="340" y="260" width="220" height="56" rx="5"/><text class="b tr" x="450" y="283" text-anchor="middle">RED</text><text class="s" x="450" y="301" text-anchor="middle">a job ran and failed</text>
+    <rect class="a" x="590" y="260" width="220" height="56" rx="5"/><text class="b ta" x="700" y="283" text-anchor="middle">UNKNOWN</text><text class="s" x="700" y="301" text-anchor="middle">could not be judged here</text>
+    <path class="ln" d="M200 316V342" marker-end="url(#ar)"/>
+    <rect class="box" x="90" y="344" width="220" height="44" rx="5"/><text class="b" x="200" y="363" text-anchor="middle">Batch pool</text><text class="s" x="200" y="379" text-anchor="middle">green branches wait here</text>
+    <path class="ln" d="M200 388V410" marker-end="url(#ar)"/>
+    <rect class="box" x="90" y="412" width="220" height="44" rx="5"/><text class="b" x="200" y="431" text-anchor="middle">Trigger fires</text><text class="s" x="200" y="447" text-anchor="middle">enough commits, lines or hours</text>
+    <path class="ln" d="M200 456V478" marker-end="url(#ar)"/>
+    <rect class="box" x="90" y="480" width="220" height="50" rx="5"/><text class="b" x="200" y="501" text-anchor="middle">Merge and final check</text><text class="s" x="200" y="518" text-anchor="middle">the bundle is tested once more</text>
+    <path class="ln" d="M450 316V342" marker-end="url(#ar)"/>
+    <rect class="box" x="340" y="344" width="220" height="62" rx="5"/><text class="b" x="450" y="365" text-anchor="middle">Held on your machine</text><text class="s" x="450" y="382" text-anchor="middle">never sent. Fix the code,</text><text class="s" x="450" y="396" text-anchor="middle">then add the branch again</text>
+    <path class="ln" d="M700 316V478" marker-end="url(#ar)"/>
+    <rect class="box" x="590" y="480" width="220" height="50" rx="5"/><text class="b" x="700" y="501" text-anchor="middle">Its own regular PR</text><text class="s" x="700" y="518" text-anchor="middle">GitHub judges it, as it does today</text>
+    <path class="ln x" d="M200 530V576" marker-end="url(#arx)"/><text class="s" x="212" y="566">one batch PR</text>
+    <path class="ln x" d="M700 530V576" marker-end="url(#arx)"/><text class="s" x="712" y="566">one PR per unknown</text>
+    <rect class="acc" x="90" y="578" width="720" height="50" rx="5"/><text class="b" x="450" y="599" text-anchor="middle">GitHub's paid runners</text><text class="s" x="450" y="616" text-anchor="middle">one run per batch, plus one per unknown branch. Still the final check.</text>
+  </svg>
+  </div>
+  <div class="legend"><span><i></i> happens on your machine, free</span><span><i class="acc"></i> costs money</span></div>
+  <figcaption><b>The whole flow.</b> With the background runner started, all of this happens without anyone typing a command. A red branch never leaves your machine.</figcaption>
+</figure>
+
+<h2 id="verdicts">The three answers</h2>
+<p>Most test tools say “pass” or “fail”. git land adds a third answer, and that third answer is the heart of the design.</p>
+<div class="cards">
+  <div class="card green"><span class="chip green">green</span><h3>It really passed</h3><p>Every test job ran to the end on your machine and succeeded.</p><p><strong>What happens:</strong> the branch waits in the batch pool.</p></div>
+  <div class="card red"><span class="chip red">red</span><h3>The code is broken</h3><p>A test job ran and failed because of the change itself.</p><p><strong>What happens:</strong> the branch stays on your machine. You get the failing job, the failing step and a log file.</p></div>
+  <div class="card amber"><span class="chip amber">unknown</span><h3>We cannot tell here</h3><p>The test could not be run faithfully on this machine: it needs a Mac runner, a password that only GitHub holds, Docker was down, and so on.</p><p><strong>What happens:</strong> the branch goes to GitHub the normal way, as its own pull request. GitHub decides.</p></div>
+</div>
+<p><strong>The rule that matters most: when in doubt, the answer is unknown.</strong> The tool never reports green unless a job actually ran and actually passed. The local imitation of GitHub (<code>act</code>) is close but not identical, and it has several ways of looking successful when nothing ran. git land is built to distrust those. The price is that you will see more “unknown” than you expect, especially at first. <a href="limitations.html#unknown-rate">Why, and what to do about it.</a></p>
+
+<h2 id="status">What is in the box</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Part</th><th>Commands</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Setup</td><td><code>init</code>, <code>doctor</code>, <code>config</code></td><td>Creates the settings file and the push gate, checks your tools, shows the settings in force</td></tr>
+<tr><td>Local check</td><td><code>check</code></td><td>Tests one branch with <code>act</code> and answers green, red or unknown per job</td></tr>
+<tr><td>Queue</td><td><code>add</code>, <code>remove</code>, <code>status</code></td><td>The waiting line, the batch pool, trigger progress, open batches and pull requests</td></tr>
+<tr><td>Batching</td><td><code>go</code>, <code>go --dry-run</code></td><td>Merges the green branches, tests the combination, drops branches that conflict, finds the culprit when the combination fails</td></tr>
+<tr><td>Handoff</td><td><code>go</code>, <code>retry</code>, <code>split</code></td><td>Pushes the batch, opens one pull request, follows GitHub's result, marks branches as landed. Unknown branches get their own pull request.</td></tr>
+<tr><td>Push gate</td><td>the <code>pre-push</code> hook</td><td>Refuses direct pushes that did not go through git land</td></tr>
+<tr><td>Automation</td><td><code>run</code>, <code>run --install</code></td><td>A background runner that picks up branches, checks, batches and hands off by itself</td></tr>
+<tr><td>Learning</td><td><code>skips</code></td><td>Stops retrying jobs that are always unknown; stops trusting jobs that pass locally and fail on GitHub</td></tr>
+<tr><td>Reporting</td><td><code>report</code></td><td>Branches processed, paid runs avoided, estimated minutes and money saved</td></tr>
+</tbody></table></div>
+<p>On the demo repository, with ten prepared branches, one pass of the background runner produced: one batch pull request with four branches, one separate pull request for the unknown branch, one branch held as red, one dropped for a merge conflict and one caught as failing only in combination. The remaining two green branches went out in a second batch.</p>
+
+<h2 id="not">What git land is not</h2>
+<ul>
+  <li><strong>Not a replacement for GitHub's CI.</strong> GitHub's run stays the final word. git land only reduces how often it runs.</li>
+  <li><strong>Not a fix for <code>act</code>.</strong> When the local imitation cannot do something, the tool says “unknown” and moves on. It never works around it.</li>
+  <li><strong>Not tied to a programming language.</strong> It runs whatever your workflow files say. PHP, Rust, Python, Node: it does not look.</li>
+  <li><strong>Not a security lock.</strong> The push gate stops honest mistakes. Anyone who types <code>git push --no-verify</code> walks past it. Real enforcement needs one of the <a href="architecture.html#locks">two locks</a>.</li>
+  <li><strong>Not a change to your branch model.</strong> <code>develop</code> → <code>staging</code> → <code>main</code> stays as it is. Batches are meant to land in <code>develop</code>.</li>
+</ul>
+
+<h2 id="where-next">Where to go next</h2>
+<div class="cards">
+  <div class="card accent"><h3><a href="getting-started.html">Requirements & setup</a></h3><p>What to install, how to build it, and a ten-minute test drive on the demo repository.</p></div>
+  <div class="card accent"><h3><a href="usage.html">Using it day to day</a></h3><p>Every command, what its output means, and what to do when a branch is red or unknown.</p></div>
+  <div class="card accent"><h3><a href="architecture.html">Architecture & hooks</a></h3><p>How it plugs into Git, how a check runs, and how the push gate decides.</p></div>
+</div>
+
+<div class="next"><span></span><a href="getting-started.html">Requirements & setup →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

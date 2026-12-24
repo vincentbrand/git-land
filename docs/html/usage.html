@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using it day to day · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html" class="current" aria-current="page">Using it day to day</a></li>
+<li><ul class="toc">
+<li><a href="#lifecycle">The life of a branch</a></li>
+<li><a href="#commands">Commands at a glance</a></li>
+<li><a href="#queue">The queue: add, work, status, remove</a></li>
+<li><a href="#red">When a branch is red</a></li>
+<li><a href="#unknown">When a branch is unknown</a></li>
+<li><a href="#gate">When a push is refused</a></li>
+<li><a href="#agents">Using it from scripts and AI agents</a></li>
+<li><a href="#batching">Batching: the pool, the triggers and go</a></li>
+<li><a href="#handoff">Handoff: the pull request and what comes back</a></li>
+<li><a href="#runner">Hands-off: git land run</a></li>
+<li><a href="#skips">What the tool learns: git land skips</a></li>
+<li><a href="#report">Did it pay off: git land report</a></li>
+</ul></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Using it day to day</h1>
+<p class="lede">Every command, what its output means, and what to do when a branch comes back red or unknown. With the background runner started you rarely type any of them; they are how you look in and step in.</p>
+
+<h2 id="lifecycle">The life of a branch</h2>
+<p>Once a branch is in the queue it is always in exactly one <strong>state</strong>. <code>git land status</code> shows that state. This picture is the map for everything else on this page.</p>
+
+<figure>
+  <div class="frame">
+  <svg class="wide" viewBox="0 0 890 296" role="img" aria-label="States of a queued branch: queued, checking, then green, red or unknown; green continues to batched and landed.">
+    <text class="s" x="270" y="16" text-anchor="middle">fix or rebase the branch, then git land add it again</text>
+    <path class="ln" d="M445 44V24H95V137" marker-end="url(#ar)"/>
+    <path class="ln" d="M620 44V24H445"/>
+    <rect class="box" x="20" y="139" width="150" height="44" rx="6"/><text class="b" x="95" y="158" text-anchor="middle">queued</text><text class="s" x="95" y="174" text-anchor="middle">waiting for a worker</text>
+    <text class="s" x="95" y="204" text-anchor="middle">enters with git land add</text>
+    <path class="ln" d="M170 161H193" marker-end="url(#ar)"/>
+    <rect class="box" x="195" y="139" width="150" height="44" rx="6"/><text class="b" x="270" y="158" text-anchor="middle">checking</text><text class="s" x="270" y="174" text-anchor="middle">act is running</text>
+    <path class="ln lr" d="M270 139V66H368" marker-end="url(#arr)"/>
+    <path class="ln lg" d="M345 161H368" marker-end="url(#arg)"/>
+    <path class="ln la" d="M270 183V256H368" marker-end="url(#ara)"/>
+    <rect class="r" x="370" y="44" width="150" height="44" rx="6"/><text class="b tr" x="445" y="63" text-anchor="middle">red</text><text class="s" x="445" y="79" text-anchor="middle">held on your machine</text>
+    <rect class="g" x="370" y="139" width="150" height="44" rx="6"/><text class="b tg" x="445" y="158" text-anchor="middle">green</text><text class="s" x="445" y="174" text-anchor="middle">in the batch pool</text>
+    <rect class="a" x="370" y="234" width="150" height="44" rx="6"/><text class="b ta" x="445" y="253" text-anchor="middle">unknown</text><text class="s" x="445" y="269" text-anchor="middle">cannot be judged here</text>
+    <path class="ln" d="M520 161H543" marker-end="url(#ar)"/>
+    <rect class="box" x="545" y="139" width="150" height="44" rx="6"/><text class="b" x="620" y="158" text-anchor="middle">batched</text><text class="s" x="620" y="174" text-anchor="middle">in a batch, on its way</text>
+    <path class="ln" d="M532 161V66H543" marker-end="url(#ar)"/>
+    <rect class="box" x="545" y="44" width="150" height="44" rx="6"/><text class="b" x="620" y="63" text-anchor="middle">conflict</text><text class="s" x="620" y="79" text-anchor="middle">clashes with the others</text>
+    <path class="ln" d="M695 161H718" marker-end="url(#ar)"/>
+    <rect class="box" x="720" y="139" width="150" height="44" rx="6"/><text class="b" x="795" y="158" text-anchor="middle">landed</text><text class="s" x="795" y="174" text-anchor="middle">merged on GitHub</text>
+    <path class="ln" d="M520 256H543" marker-end="url(#ar)"/>
+    <rect class="box" x="545" y="234" width="150" height="44" rx="6"/><text class="b" x="620" y="253" text-anchor="middle">regular</text><text class="s" x="620" y="269" text-anchor="middle">sent as its own PR</text>
+    <path class="ln" d="M695 256H795V185" marker-end="url(#ar)"/>
+  </svg>
+  </div>
+  <figcaption><b>States of a queue entry.</b> Green branches travel on into a batch and land; unknown ones go out as their own pull request; red ones and conflicts wait for a fix. A branch that is green alone can still turn out to be a conflict, or red in combination, when its batch is assembled. An entry is always tied to one exact commit: if the branch moves, its old result is thrown away and it goes back to <code>queued</code>.</figcaption>
+</figure>
+
+<h2 id="commands">Commands at a glance</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Command</th><th>In plain words</th></tr></thead>
+<tbody>
+<tr><td><code>git land init</code></td><td>Set this repository up: settings file, state folder, push gate</td></tr>
+<tr><td><code>git land doctor</code></td><td>Are my tools installed, logged in and usable?</td></tr>
+<tr><td><code>git land config</code></td><td>Show the settings actually in force</td></tr>
+<tr><td><code>git land check [branch] [--json]</code></td><td>Test one branch right now and tell me the answer</td></tr>
+<tr><td><code>git land add [branch]</code></td><td>Put a branch in the waiting line</td></tr>
+<tr><td><code>git land remove &lt;branch&gt;</code></td><td>Take it out again</td></tr>
+<tr><td><code>git land status [branch] [--json]</code></td><td>Show the waiting line, the pool, the triggers, batches and pull requests; or everything about one branch</td></tr>
+<tr><td><code>git land work [--once] [--max N]</code></td><td>Test everything that is waiting, once. Hidden from the help text; the runner does this for you.</td></tr>
+<tr><td><code>git land go [--dry-run] [--json]</code></td><td>Close the batch now and send it</td></tr>
+<tr><td><code>git land run [--once] [--install] [--uninstall]</code></td><td>Do everything automatically in the background</td></tr>
+<tr><td><code>git land retry &lt;batch&gt;</code></td><td>Send a batch that failed on GitHub again, after a fix</td></tr>
+<tr><td><code>git land split &lt;batch&gt;</code></td><td>Give up on a batch; send its branches one by one</td></tr>
+<tr><td><code>git land skips [clear &lt;job&gt; | clear --all] [--json]</code></td><td>Jobs the tool has stopped trying or trusting locally</td></tr>
+<tr><td><code>git land report [--since DATE] [--json]</code></td><td>How much did this save?</td></tr>
+</tbody></table></div>
+<p><code>&lt;batch&gt;</code> can be written as <code>7</code>, <code>#7</code> or <code>land/batch-7</code>.</p>
+
+<h3>Exit codes, for scripts and agents</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>0</code></td><td>Success. For <code>check</code>: green. For <code>go</code>: a batch is ready. For <code>retry</code> / <code>split</code>: the replacement is on GitHub.</td></tr>
+<tr><td><code>1</code></td><td>For <code>check</code>: red. For <code>go</code>: no batch (empty pool, or nothing survived). For <code>retry</code> / <code>split</code>: the batch was given up but not everything was sent yet. For <code>doctor</code>: a required tool is missing. For the gate: push refused.</td></tr>
+<tr><td><code>2</code></td><td>For <code>check</code>: unknown. For <code>go</code>: the deciding run on the merged batch stayed unknown.</td></tr>
+<tr><td><code>4</code></td><td>The command could not do its work (bad settings, not in a repository, git failed, another assembly or runner is already busy). One line on stderr says why. Nothing was changed.</td></tr>
+<tr><td><code>64</code></td><td>The command line was wrong (unknown option, missing argument).</td></tr>
+</tbody></table></div>
+
+<h2 id="queue">The queue: <code>add</code>, <code>work</code>, <code>status</code>, <code>remove</code></h2>
+<p><code>check</code> is for one branch, now. The queue is for many branches, in order, without waiting at the keyboard.</p>
+
+<h3><code>git land add [branch]</code></h3>
+<p>Records the branch at its current commit. Without a name it takes the branch you are on. It only <em>reads</em> the branch; nothing is checked out or changed.</p>
+<ul>
+  <li>Adding a branch that is already queued at the same commit does nothing.</li>
+  <li>If the branch has new commits since it was added, the old result is discarded and it is queued again.</li>
+  <li>The target branch (<code>develop</code>) and git land's own <code>land/…</code> branches are refused.</li>
+</ul>
+
+<h3><code>git land work</code></h3>
+<p>Tests every queued branch and stores each answer. This is the engine room; it is hidden from <code>-h</code> because the background runner does the same job continuously. Run it yourself when no runner is up. Options: <code>--once</code> tests a single entry, <code>--max N</code> at most N.</p>
+<p>It is safe to interrupt. If a worker is killed mid-check, the next <code>git land work</code> notices, cleans up the leftover private copy and queues that branch again. After three failed attempts on the same commit it gives up and stores unknown.</p>
+
+<h3><code>git land status</code></h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land status</span></div><pre><span class="p">$ </span><span class="cmd">git land status</span>
+BRANCH              COMMIT   STATE     VERDICT  AGE  REASON
+agent/broken-test   888108d  <span class="bad">red</span>       <span class="bad">red</span>      2m   job `CI / test-python` failed at step `Test pylib`: …
+agent/clash-a       e4c6f3f  batched   <span class="ok">green</span>    1m
+agent/clash-b       d0dce75  <span class="bad">red</span>       <span class="ok">green</span>    1m   fails in combination with agent/clash-a (batch 1): green alone, red when merged …
+agent/conflict-a    cf0489b  batched   <span class="ok">green</span>    1m
+agent/conflict-b    266d7b9  <span class="bad">conflict</span>  <span class="ok">green</span>    1m   merge conflict when merged after agent/clash-a, … (batch 1)
+agent/needs-github  377501b  regular   <span class="unk">unknown</span>  0s   job `CI / test-macos`: unsupported-runner: … (+1 more unknown job)
+agent/ok-1          071da0b  batched   <span class="ok">green</span>    1m
+agent/ok-2          26cc1ec  batched   <span class="ok">green</span>    1m
+agent/ok-3          b5249d3  <span class="ok">green</span>     <span class="ok">green</span>    2m
+agent/ok-4          6f68da1  <span class="ok">green</span>     <span class="ok">green</span>    1m
+
+pool:      2 branches, oldest first: agent/ok-3, agent/ok-4
+triggers:  commits 4/6, lines 142/200, age 2m/1h (against origin/develop)
+batches:
+  1    handed-off     land/batch-1  4 branches  commits trigger  0s ago  PR https://github.com/you/project/pull/1 (waiting for checks)
+pull requests:
+  agent/needs-github  PR https://github.com/you/project/pull/2 (waiting for checks)</pre></div>
+<p>This is the demo repository after one pass of the runner. Note <code>agent/clash-b</code>: its own VERDICT is green, its STATE is red, because it only fails when combined with another branch.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Column</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>STATE</td><td>Where the entry is in <a href="#lifecycle">its life</a>. <code>(held)</code> after the state means “waiting for a human decision”.</td></tr>
+<tr><td>VERDICT</td><td>The result of the branch's own test. <code>-</code> means not tested yet.</td></tr>
+<tr><td>AGE</td><td>How long it has been in this state.</td></tr>
+<tr><td>REASON</td><td>The first problem found, or why the entry is held, in one line.</td></tr>
+<tr><td><code>pool</code></td><td>The green branches waiting for the next batch.</td></tr>
+<tr><td><code>triggers</code></td><td>How close the pool is to each limit. The first one reached closes the batch.</td></tr>
+<tr><td><code>batches</code></td><td>Every batch with its <a href="#batch-states">state</a> and pull request.</td></tr>
+<tr><td><code>pull requests</code></td><td>Branches that went to GitHub on their own (unknown ones, or after a split).</td></tr>
+</tbody></table></div>
+<p>Before printing, <code>status</code> looks at every queued branch. If one has moved to a new commit it is queued again; if one was deleted it is dropped. So you never see a result for code that is no longer on the branch.</p>
+
+<h3><code>git land remove &lt;branch&gt;</code></h3>
+<p>Takes the entry out of the queue. The branch itself is untouched. A check that is running for it is allowed to finish and its result is thrown away. Removing and adding again is how you force a re-test of the same commit.</p>
+
+<h2 id="red">When a branch is red</h2>
+<p>Red means your change broke a test. The branch is not sent anywhere. Ask for the details:</p>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land status agent/broken-test</span></div><pre><span class="p">$ </span><span class="cmd">git land status agent/broken-test</span>
+branch:        agent/broken-test
+commit:        888108dd9c202df9c72b9de30e74a9f2a02879c0
+state:         <span class="bad">red</span> (for 3s)
+verdict:       <span class="bad">red</span>
+reason:        job `CI / test-python` failed at step `Test pylib`: step-failed: step "Test pylib" failed
+failing job:   ci.yml/test-python
+failing step:  Test pylib
+log:           .git/land/logs/check-888108dd9c20-1798117353697-56699-1.log
+jobs:
+  CI / detect       <span class="ok">green</span>
+  CI / lint-python  <span class="ok">green</span>
+  CI / test-python  <span class="bad">red</span>      step `Test pylib`  step-failed: step "Test pylib" failed
+  CI / lint-node    <span class="ok">green</span>
+  CI / test-node    <span class="ok">green</span>
+  CI / test-macos   <span class="unk">unknown</span>  unsupported-runner: runs-on label `macos-latest` has no image in act.platforms or .actrc
+  CI / integration  <span class="unk">unknown</span>  missing-secret: secrets.DEMO_API_TOKEN is not provided on this machine (act.secrets_file)
+next:          fix the failure, commit to agent/broken-test and run `git land add agent/broken-test`;
+               the branch is not pushed while it is red</pre></div>
+<ol>
+  <li>Read <strong>failing job</strong> and <strong>failing step</strong>, then open the <strong>log</strong> for the actual error message.</li>
+  <li>Fix the code and commit on the same branch.</li>
+  <li>Run <code>git land add &lt;branch&gt;</code> again. The branch has moved, so it is re-tested.</li>
+</ol>
+<p>The <code>next:</code> line always says what to do. With <code>--json</code> the same information comes as structured data, including a <code>hint</code> field, so an AI agent can read its own failure and fix it without a person in between.</p>
+
+<h2 id="unknown">When a branch is unknown</h2>
+<p>Unknown is not a failure. It means “this machine cannot give an honest answer for at least one job”. The reason code tells you which kind of problem it is. The common ones:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Reason code</th><th>In plain words</th><th>Can you fix it?</th></tr></thead>
+<tbody>
+<tr><td><code>unsupported-runner</code></td><td>The job wants a machine type you have no image for (always true for macOS and Windows)</td><td>For Linux labels: add the label to <code>[act.platforms]</code>. Otherwise no.</td></tr>
+<tr><td><code>no-platform-map</code></td><td>No runner image is configured at all</td><td>Yes: <a href="getting-started.html#platforms">map your labels</a></td></tr>
+<tr><td><code>missing-secret</code></td><td>The job uses a password or variable this machine does not have</td><td>Yes, with <code>act.secrets_file</code> / <code>act.vars_file</code>, if you are willing to keep that secret locally</td></tr>
+<tr><td><code>skipped-by-condition</code></td><td>The job has an <code>if:</code> and did not run. The tool cannot be sure GitHub would skip it too.</td><td>Yes: <a href="configuration.html#if-skipped"><code>if_skipped = "not-applicable"</code></a></td></tr>
+<tr><td><code>upstream-not-green</code></td><td>The job waits for another job that did not pass</td><td>Fix the other job first</td></tr>
+<tr><td><code>oidc</code></td><td>The job asks GitHub for a cloud login token. Only GitHub can issue those.</td><td>No</td></tr>
+<tr><td><code>act-limitation</code></td><td>A step failed for a reason that is known to be <code>act</code>'s fault, not your code's</td><td>No</td></tr>
+<tr><td><code>reusable-remote</code></td><td>The job calls a workflow from another repository</td><td>No</td></tr>
+<tr><td><code>no-jobs-for-event</code></td><td>No workflow reacts to the configured event (<code>pull_request</code>)</td><td>Check <code>act.event</code> and your workflow's <code>on:</code></td></tr>
+<tr><td><code>infra-docker-unavailable</code>, <code>infra-image-pull-failed</code>, <code>timeout</code>, <code>act-not-runnable</code></td><td>Your machine had a problem: Docker down, image missing, run took too long, <code>act</code> not found</td><td>Yes: fix the machine, then <code>remove</code> and <code>add</code> again. These are never cached.</td></tr>
+<tr><td><code>unrecognised-output</code></td><td><code>act</code> printed something the tool does not understand</td><td>Look at the log. Often a newer <code>act</code> version.</td></tr>
+</tbody></table></div>
+<p>The full list has 37 codes; it is in <code>src/engine/reason.rs</code>. Codes never change meaning.</p>
+<h3>What happens to an unknown branch</h3>
+<p>It is pushed under its own name and gets an ordinary pull request with the label <code>land:unverified-locally</code>, so GitHub judges it. Its state becomes <code>regular</code>, and <code>landed</code> once that pull request is merged. If GitHub says red, the pull request stays open and <code>git land status</code> shows it; commit a fix and <code>git land add</code> again, and the same pull request is updated.</p>
+<p>One exception: an unknown that is the machine's fault (Docker down, image missing, timeout) is <em>not</em> sent. Sending it would turn a local outage into paid runs. It is tried again locally twice, five minutes apart, and then held with a reason that says how to release it.</p>
+
+<h2 id="gate">When a push is refused</h2>
+<p>After <code>git land init</code>, a normal <code>git push</code> to your main remote is checked by the gate first:</p>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git push</span></div><pre><span class="p">$ </span><span class="cmd">git push origin agent/ok-1</span>
+<span class="bad">git-land: push to `origin` blocked by the pre-push gate. Nothing was sent.</span>
+  refs/heads/agent/ok-1 (071da0b): no handoff is recorded for this branch;
+  run `git land add agent/ok-1` and let git land check and send it
+Branches reach GitHub through git land: `git land add &lt;branch&gt;` queues a branch; it is
+checked locally and sent in a batch, or as its own PR when it cannot be judged locally.</pre></div>
+<p>That is the gate doing its job: the idea is that <em>only git land</em> sends things to GitHub. The rules it follows are in <a href="architecture.html#gate">Architecture</a>. Three things worth knowing:</p>
+<ul>
+  <li>A push to a remote that is <em>not</em> GitHub (a backup, a private mirror) is blocked too, until you exempt it: <code>git config --add land.allowRemote backup</code>.</li>
+  <li><code>git push --no-verify</code> skips the gate completely. That is a feature of Git, not a bug in git land. It is why the gate is called a guard rail and not a lock.</li>
+  <li>Pushes that git land makes itself (a batch, an unknown branch) pass, because each one is recorded before it is sent. Pushing those same commits by hand passes too; anything else does not.</li>
+</ul>
+
+<h2 id="agents">Using it from scripts and AI agents</h2>
+<p><code>check</code>, <code>status</code>, <code>go</code>, <code>skips</code> and <code>report</code> accept <code>--json</code>. Fields are only ever added, never renamed, so a script written today keeps working.</p>
+<pre><code>git land check agent/ok-3 --json</code></pre>
+<pre><code>{
+  "branch": "agent/ok-3",
+  "commit": "b5249d37305f5177fd17fa89388686db6c871519",
+  "verdict": "green",
+  "cached": false,
+  "duration_ms": 5503,
+  "log_path": ".git/land/logs/check-b5249d37305f-….log",
+  "jobs": [
+    { "job_id": "ci.yml/test-python", "name": "CI / test-python",
+      "verdict": "green", "status": "green", "reason": null,
+      "reason_code": null, "failed_step": null, "infrastructure": false, "duration_ms": 555 },
+    { "job_id": "ci.yml/test-macos", "name": "CI / test-macos",
+      "verdict": "unknown", "status": "skipped",
+      "reason_code": "not-applicable",
+      "reason_text": "its `if:` (needs.detect.outputs.macos == 'true') is false for this commit", … }
+  ]
+}</code></pre>
+<p>Two details that trip people up:</p>
+<ul>
+  <li><strong>Use <code>status</code>, not <code>verdict</code>, per job.</strong> A job that was skipped as “not applicable” has <code>"verdict": "unknown"</code> but <code>"status": "skipped"</code>, and does not count against the branch. This is deliberate: code that only looks at <code>verdict</code> can never mistake a skipped job for a pass.</li>
+  <li><strong><code>infrastructure: true</code></strong> means the reason is about the machine (Docker down, timeout), not about the job. Retrying later may help.</li>
+</ul>
+<p>A typical agent loop: commit → wait (the runner picks up <code>agent/*</code> branches by itself; otherwise <code>git land add</code>) → <code>git land status &lt;branch&gt; --json</code> → if red, read <code>failing_job</code>, <code>failing_step</code>, <code>log_path</code> and <code>hint</code>, fix, commit, add again.</p>
+
+<h2 id="batching">Batching: the pool, the triggers and <code>go</code></h2>
+<p>Green branches wait in the <strong>pool</strong> until a <strong>trigger</strong> fires. All triggers are live at once; the first one reached closes the batch.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Trigger</th><th>Fires when</th><th>Setting</th></tr></thead>
+<tbody>
+<tr><td>commits</td><td>the pooled branches together hold this many commits that <code>develop</code> does not have</td><td><code>batch.max_commits</code></td></tr>
+<tr><td>lines</td><td>their added plus deleted lines reach this number</td><td><code>batch.max_lines</code></td></tr>
+<tr><td>time</td><td>the oldest green branch has waited this long</td><td><code>batch.max_age_hours</code></td></tr>
+<tr><td>manual</td><td>you type <code>git land go</code>, whatever the numbers say</td><td>–</td></tr>
+</tbody></table></div>
+<p>Triggers are evaluated on every <code>add</code>, after every finished check, and by the runner on every tick (which is what makes the time trigger fire while nothing else happens). When one fires, the batch is <strong>assembled</strong>:</p>
+<ol>
+  <li>The latest <code>develop</code> is fetched.</li>
+  <li>In a private copy, the pooled branches are merged one by one onto it, oldest green first. A branch that conflicts is dropped from this batch and marked <code>conflict</code>; the rest continues.</li>
+  <li>The merged result is tested once more. Each branch was green alone; this proves they are green <em>together</em>.</li>
+  <li>If the combination is red, the tool searches for the culprit by testing halves of the batch (<strong>bisecting</strong>), marks it red, and continues with the rest.</li>
+  <li>If the combination is green, the integration branch <code>land/batch-N</code> is created, the batch is <code>ready</code> and its members become <code>batched</code>.</li>
+</ol>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land go</span></div><pre><span class="p">$ </span><span class="cmd">git land go</span>
+batch 3: land/batch-3 on origin/develop (caf1f35)
+trigger:   manual (`git land go`)
+branches:
+  merged    agent/conflict-a  cf0489b
+  <span class="bad">conflict</span>  agent/conflict-b  266d7b9  merge conflict when merged after agent/conflict-a onto
+            origin/develop (caf1f35) (batch 3) [nodelib/src/greeting.js, nodelib/test/greeting.test.js]
+  merged    agent/clash-a     e4c6f3f
+  <span class="bad">culprit</span>   agent/clash-b     d0dce75  fails in combination with agent/conflict-a, agent/clash-a (batch 3):
+            green alone, red when merged after them [job `CI / test-python` failed at step `Test pylib`]
+final run: <span class="ok">green</span> (jobs: 5 green, 2 skipped)
+bisect:    3 rounds
+result:    ready: 2 branches merged and verified green
+handoff:   sent batch 3 at 45e501c: https://github.com/you/project/pull/3</pre></div>
+<p>Four branches went in. One clashed in Git, one broke the tests only in combination; both were found and set aside, and the two that work together went out. Nobody had to look. (Long lines are wrapped here; the tool prints each branch on one line.)</p>
+<p><code>git land go --dry-run</code> does all of the merging and testing, pushes nothing and leaves the queue as it was. The merge stays on your machine as <code>land/batch-N</code> so you can look at it.</p>
+<div class="note plain">
+  <span class="label">Details that matter</span>
+  <ul>
+    <li><strong>The blame is checked.</strong> Before a branch is called the culprit, the failing run is repeated without any cache. If it passes the second time it was a flaky test and nobody is blamed. If <code>develop</code> alone is red, nobody is blamed either.</li>
+    <li><strong>Bisecting is bounded.</strong> After <code>batch.max_bisect_rounds</code> extra runs, the largest combination proven green becomes the batch and the rest stay green but held until that batch has landed.</li>
+    <li><strong>Unknown twice means no batch.</strong> If the merged result cannot be judged, it is run once more without cache. Still unknown: no batch, pool unchanged, exit code 2.</li>
+    <li><strong>A pool that cannot be batched is left alone</strong> by the automatic triggers until the pool or <code>develop</code> changes, so the same failing assembly is not repeated on every <code>add</code>. <code>git land go</code> is never held back.</li>
+    <li><strong>One assembly at a time</strong> per repository. A second <code>go</code> while one is running exits with code 4.</li>
+  </ul>
+</div>
+
+<h2 id="handoff">Handoff: the pull request and what comes back</h2>
+<p>A <code>ready</code> batch is pushed and gets one pull request. This is the text of a real one, from the demo run:</p>
+<div class="wf">
+  <div class="wf-bar"><i></i><i></i><i></i><span class="url">github.com/you/project/pull/1</span></div>
+  <div class="wf-body">
+    <h4>land batch 1: 4 branches, 5 commits</h4>
+    <div class="wf-meta"><span class="chip green">Open</span> &nbsp; wants to merge into <code>develop</code> from <code>land/batch-1</code></div>
+    <p>Assembled by <code>git land</code>. Every branch below was checked locally with <code>act</code> on its own, then merged into <code>land/batch-1</code> and the merged result was checked once more. GitHub's run on this PR is the final check.</p>
+    <ul><li><strong>Batch:</strong> <code>1</code></li><li><strong>Target:</strong> <code>develop</code></li><li><strong>Closed by:</strong> commit limit (7 commits, limit 6)</li><li><strong>Final local run:</strong> 5 green, 2 unknown</li><li><strong>Not verified locally:</strong> nothing</li><li><strong>Dropped:</strong> 2 branches</li></ul>
+    <h5>Branches (4)</h5>
+    <p><code>agent/clash-a</code> at <code>e4c6f3f</code>, locally green, 1 commit<br><code>agent/conflict-a</code> at <code>cf0489b</code>, locally green, 1 commit<br><code>agent/ok-1</code> at <code>071da0b</code>, locally green, 1 commit<br><code>agent/ok-2</code> at <code>26cc1ec</code>, locally green, 2 commits</p>
+    <h5>Local verdict per job (merged result)</h5>
+    <p>a table: one row per job, with the reason for each job that is not green</p>
+    <h5>Dropped from this batch</h5>
+    <p><code>agent/clash-b</code>: fails in combination with agent/clash-a<br><code>agent/conflict-b</code>: merge conflict with the batch</p>
+    <div class="wf-check"><span class="chip amber">running</span> CI: one run, for the whole batch</div>
+  </div>
+</div>
+<p>From then on git land follows the pull request (the runner on every tick, <code>git land go</code> once per call) and applies GitHub's answer:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>GitHub says</th><th>The batch becomes</th><th>Its branches</th></tr></thead>
+<tbody>
+<tr><td>Merged</td><td><span class="chip green">landed</span></td><td><code>landed</code>. The local <code>land/batch-N</code> branch is removed. Your own branches are kept unless <code>handoff.delete_landed_branches</code> is on.</td></tr>
+<tr><td>Checks green</td><td>stays <code>handed-off</code></td><td>Wait for a person to merge; with <code>handoff.auto_merge</code> git land merges it itself.</td></tr>
+<tr><td>Checks red</td><td><span class="chip red">github-failed</span></td><td>Back to <code>green (held)</code>. The pull request stays open. You decide: <code>retry</code> or <code>split</code>.</td></tr>
+<tr><td>Closed without merging</td><td><span class="chip red">github-failed</span></td><td>Back to <code>green (held)</code>. The pull request is never re-opened.</td></tr>
+<tr><td>No checks ran at all</td><td>stays <code>handed-off</code></td><td>A warning on every step: your workflows probably do not react to pull requests into <code>develop</code>.</td></tr>
+</tbody></table></div>
+
+<h3 id="github-red">When GitHub says red although everything was green locally</h3>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land status</span></div><pre>agent/ok-3   b5249d3  <span class="ok">green</span> (held)  <span class="ok">green</span>  0s  batch 2 failed on GitHub: test-python; the PR stays open
+                                               (https://github.com/you/project/pull/3); decide with
+                                               `git land retry 2` (after a fix) or `git land split 2`
+batches:
+  2    <span class="bad">github-failed</span>  land/batch-2  2 branches  manual trigger  PR https://github.com/you/project/pull/3 (failed: test-python)</pre></div>
+<div class="cards">
+  <div class="card"><h3><code>git land retry 2</code></h3><p>For when you know what was wrong and fixed it. The old batch is given up, the fixed branches are checked again, a <em>new</em> batch is assembled and sent, and the old pull request is closed with a comment pointing to the new one.</p></div>
+  <div class="card"><h3><code>git land split 2</code></h3><p>For when you do not know which branch is to blame. Each branch is pushed under its own name and gets its own pull request; GitHub then tells you which one fails. The batch pull request is closed with a comment.</p></div>
+  <div class="card"><h3>Re-run on GitHub</h3><p>For a flaky run. If a re-run on GitHub turns the pull request green, git land notices and puts the batch back to <code>handed-off</code> by itself.</p></div>
+</div>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land split</span></div><pre><span class="p">$ </span><span class="cmd">git land split 2</span>
+batch 2: given up; 2 branches go to GitHub on their own
+handoff:   sent agent/ok-3 at b5249d3: https://github.com/you/project/pull/4
+handoff:   sent agent/ok-4 at 6f68da1: https://github.com/you/project/pull/5
+handoff:   closed https://github.com/you/project/pull/3</pre></div>
+<p>A split costs one paid run per branch. That is the price of not knowing; it is also the one time git land spends more than it saves.</p>
+
+<h3 id="batch-states">Batch states</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>State</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>assembling</code></td><td>Being merged and tested right now</td></tr>
+<tr><td><code>ready</code></td><td>Verified locally, waiting to be pushed. If the push or <code>gh</code> fails, it stays here and is tried again; nothing is lost.</td></tr>
+<tr><td><code>handed-off</code></td><td>Pushed, pull request open</td></tr>
+<tr><td><code>landed</code></td><td>Merged into <code>develop</code></td></tr>
+<tr><td><code>github-failed</code></td><td>GitHub's run failed or the pull request was closed; waits for <code>retry</code> or <code>split</code></td></tr>
+<tr><td><code>failed-local</code></td><td>Assembly ended without a batch (unknown twice, <code>develop</code> itself red, nothing left)</td></tr>
+<tr><td><code>discarded</code></td><td>Given up: interrupted, replaced by a retry, or split</td></tr>
+<tr><td><code>dry-run</code></td><td>The record of a <code>go --dry-run</code>. Never sent.</td></tr>
+</tbody></table></div>
+
+<h2 id="runner">Hands-off: <code>git land run</code></h2>
+<p>The runner is one long-running process per repository that does everything above by itself. Every <code>watch.poll_seconds</code> it:</p>
+<ol>
+  <li><strong>Picks up</strong> local branches matching <code>watch.branches</code> once their tip has been quiet for <code>watch.settle_seconds</code>. A branch with nothing new compared to <code>develop</code> is ignored.</li>
+  <li><strong>Checks</strong> whatever is queued.</li>
+  <li><strong>Evaluates the triggers</strong> and assembles a batch when one fires.</li>
+  <li><strong>Hands off</strong>: pushes ready batches and unknown branches, follows open pull requests, applies GitHub's answers.</li>
+</ol>
+<div class="table-scroll"><table>
+<thead><tr><th>Form</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>git land run</code></td><td>Runs until Ctrl-C or SIGTERM. A second one in the same repository exits with an error naming the first one's process id.</td></tr>
+<tr><td><code>git land run --once</code></td><td>One full pass (pick up, check everything, batch, hand off), then exit 0. Good for a cron job or a first try.</td></tr>
+<tr><td><code>git land run --max-iterations N</code></td><td>N passes, then exit.</td></tr>
+<tr><td><code>git land run --poll-ms MS</code></td><td>Overrides the pause between passes.</td></tr>
+<tr><td><code>git land run --install</code></td><td>Registers the runner as a user service: a launchd agent in <code>~/Library/LaunchAgents/</code> on macOS, a systemd user unit in <code>~/.config/systemd/user/</code> on Linux. It restarts on failure and survives logout. One service per repository.</td></tr>
+<tr><td><code>git land run --uninstall</code></td><td>Removes that service.</td></tr>
+</tbody></table></div>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land run --once, on the demo repository with ten branches</span></div><pre><span class="p">$ </span><span class="cmd">git land run --once</span>
+git-land: trigger reached (commits 7/6): assembling a batch from 6 pooled branches
+git-land: batch 1 is ready: land/batch-1 with 4 branches, 2 dropped (4 branches merged and verified green)</pre></div>
+<p>The runner says little on the terminal. Its diary is <code>.git/land/logs/runner.log</code>, one line per event:</p>
+<pre><code>2026-12-24T14:07:29Z start pid=31470 version=0.1.0 repo=~/land-demo/repo iterations=1 watch=agent/*
+2026-12-24T14:07:29Z pickup branch=agent/ok-1 commit=071da0b how=added
+2026-12-24T14:09:42Z entry branch=agent/ok-1 commit=071da0b state=batched was=- batch=1
+2026-12-24T14:09:42Z batch id=1 state=handed-off was=- trigger=commits branch=land/batch-1 head=74e2227 outcome=ready note="PR open: …/pull/1"
+2026-12-24T14:09:42Z handoff id=1 kind=batch head=land/batch-1 commit=74e2227 status=pr_open was=- pr=1 url=…/pull/1 batch=1
+2026-12-24T14:09:56Z entry branch=agent/ok-1 commit=071da0b state=landed was=batched batch=1</code></pre>
+<ul>
+  <li><strong>Settings are re-read on every pass.</strong> Edit <code>.git-land.toml</code> and the change applies without a restart. A file that does not parse is logged and the last good settings stay in use.</li>
+  <li><strong>Errors do not stop it.</strong> A failing stage (GitHub unreachable, say) is logged, retried with a growing pause, and logged again as <code>recovered</code> when it works.</li>
+  <li><strong>Stopping is clean.</strong> On Ctrl-C the running <code>act</code> is stopped, interrupted branches go back to <code>queued</code> and the private copies are removed. After a hard kill, the next start cleans up instead.</li>
+  <li><strong>You can still type commands.</strong> <code>add</code>, <code>status</code>, <code>go</code>, <code>retry</code> and <code>split</code> all work while the runner is up.</li>
+</ul>
+
+<h2 id="skips">What the tool learns: <code>git land skips</code></h2>
+<p>Two things are learned from experience. Both can only ever turn a local result into <strong>unknown</strong>, never into green.</p>
+<div class="cards">
+  <div class="card"><h3>The skip list</h3><p>A job that <code>act</code> really ran and that came back unknown for the same reason <code>learning.skip_after</code> times is no longer tried locally. It saves Docker time. It is tried again when its workflow file changes, when <code>act</code> is updated, or after <code>learning.skip_retry_days</code>.</p></div>
+  <div class="card"><h3>Drift</h3><p>After a batch's GitHub run, every job is compared with its local result. A job that was green locally and red on GitHub <code>learning.drift_limit</code> times within <code>learning.drift_window_days</code> is <strong>demoted</strong>: its local green is no longer believed, until a person clears it.</p></div>
+</div>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land skips</span></div><pre><span class="p">$ </span><span class="cmd">git land skips</span>
+No job is on the skip list and none is demoted for drift.
+
+Unknown before every run (decided from the workflow files, no Docker time):
+  ci.yml/integration  missing-secret
+  ci.yml/test-macos   unsupported-runner</pre></div>
+<p>The second list is not learned: those jobs are ruled out from reading the workflow file, before Docker starts. <code>git land skips clear ci.yml/test</code> (or just <code>test</code> when the name is unambiguous) takes a job off the skip list and lifts its demotion; <code>git land skips clear --all</code> does it for every job. A cleared job needs fresh evidence before it is listed or demoted again.</p>
+
+<h2 id="report">Did it pay off: <code>git land report</code></h2>
+<div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land report, after the demo run</span></div><pre><span class="p">$ </span><span class="cmd">git land report</span>
+git land report: all recorded history
+
+Branches
+  processed                  10
+  green                       8   80.0%
+  red                         1   10.0%
+  unknown                     1   10.0%
+  checks                     10   0 answered from the cache
+
+Batches
+  sent                        1
+  average size              4.0   4 branches in 1 batches
+  closed by                       commits 1, lines 0, manual 0, time 0
+
+GitHub runs
+  would have started         10   one per branch processed
+  started                     2   1 batch PRs + 1 regular PRs
+  avoided                     8
+
+Savings (estimate)
+  minutes per run           5.0   measured on this repository's GitHub runs
+  runner minutes           40.0   avoided runs x minutes per run
+  cost saved               0.32   at 0.008 per minute
+
+Local
+  compute time              27s   branch checks 26s, batch final runs 1s
+  reds caught                 1   failed runs that never reached GitHub; 1 more failed only in combination</pre></div>
+<p>Below that come a per-job table (how often each job is unknown, and why) and the learning counters. <code>--since 2026-12-01</code> limits the period; <code>--json</code> gives the same numbers for a dashboard.</p>
+<div class="note warn">
+  <span class="label">Read the savings line critically</span>
+  <ul>
+    <li>“Would have started” assumes every checked branch would otherwise have been one pull request push. If your team pushes several times per branch, the real saving is larger; if branches would have been combined by hand anyway, smaller.</li>
+    <li>Minutes per run is measured from your own GitHub runs once there are some; until then it is 0 unless you set <code>report.avg_run_minutes</code>. The price comes from <code>report.price_per_minute</code>.</li>
+    <li>“Avoided” goes <em>negative</em> when a period paid for more runs than it saved, for example after several splits. The report shows that honestly.</li>
+    <li>Your own machine's time and electricity are shown as compute time, not priced.</li>
+  </ul>
+</div>
+
+<div class="next"><a href="getting-started.html">← Requirements & setup</a><a href="configuration.html">Configuration →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status &amp; known limits · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="limitations.html" class="current" aria-current="page">Status & known limits</a></li>
+<li><ul class="toc">
+<li><a href="#verified">What was verified, and how</a></li>
+<li><a href="#first-day">What surprises people on day one</a></li>
+<li><a href="#unknown-rate">The number that decides everything: the unknown rate</a></li>
+<li><a href="#act">How far the local test can be trusted</a></li>
+<li><a href="#risks">Risks in the design itself</a></li>
+<li><a href="#open">Questions the design has not settled</a></li>
+<li><a href="#fit">Is it a good fit for you?</a></li>
+</ul></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Status & known limits</h1>
+<p class="lede">A manual that only shows the good side is an advertisement. The tool is complete; this page collects what is unproven, and what can go wrong, so you can decide with open eyes whether and when to use git land.</p>
+
+<h2 id="verified">What was verified, and how</h2>
+<p>Everything in this manual was checked against the source on 24 December 2026, and most of it by running the tool on the project's demo repository. Be clear about which is which:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Part</th><th>How it was verified</th></tr></thead>
+<tbody>
+<tr><td>Local checks, queue, status, cache</td><td><span class="chip green">run for real</span> with <code>act</code> 0.2.89 and Docker, ten demo branches</td></tr>
+<tr><td>Triggers, assembly, conflict drop, bisect, <code>go</code>, <code>go --dry-run</code></td><td><span class="chip green">run for real</span> including a merge conflict and a fails-only-in-combination branch</td></tr>
+<tr><td>Push gate</td><td><span class="chip green">run for real</span> a direct push is refused; git land's own pushes pass</td></tr>
+<tr><td>Runner (<code>run --once</code>), log, pickup</td><td><span class="chip green">run for real</span></td></tr>
+<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>split</code></td><td><span class="chip amber">run against a stand-in</span> the project's scripted replacement for <code>gh</code>, which answers like GitHub without the network. Not against github.com.</td></tr>
+<tr><td><code>skips</code> and <code>report</code> output</td><td><span class="chip green">run for real</span> on the demo data; the skip list and drift tables were empty</td></tr>
+<tr><td><code>retry</code>, <code>auto_merge</code>, <code>run --install</code>, drift demotion, a learned skip</td><td><span class="chip grey">from the code</span> described from the source and its tests, not executed for this manual</td></tr>
+</tbody></table></div>
+
+<h2 id="first-day">What surprises people on day one</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Issue</th><th>What you notice</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td><strong>The strict default makes everything unknown</strong></td><td>If the workflow has any conditional job, every branch is unknown, and every unknown branch becomes its own pull request. On the demo repository, no branch comes back green with default settings.</td><td>Set <code>act.if_skipped = "not-applicable"</code> after reading <a href="configuration.html#if-skipped">the trade-off</a>.</td></tr>
+<tr><td><strong>Plain <code>git push</code> stops working</strong></td><td>After <code>git land init</code> the gate refuses direct pushes to the main remote.</td><td>That is the design. Use <code>git land add</code>, or the runner. <a href="getting-started.html#gate-warning">Details.</a></td></tr>
+<tr><td><strong>No runner image, no result</strong></td><td>Every job is unknown with <code>no-platform-map</code>.</td><td><a href="getting-started.html#platforms">Map your runner labels.</a></td></tr>
+<tr><td><strong>Nothing happens after <code>add</code></strong></td><td>Branches stay <code>queued</code>.</td><td>No runner is up. Start <code>git land run</code>, or run <code>git land work</code> once.</td></tr>
+<tr><td><strong>Two paid runs per batch</strong></td><td>Workflows that react to both <code>push</code> and <code>pull_request</code> run twice for the batch branch.</td><td><code>git land doctor</code> warns. Limit <code>push</code> to your long-lived branches.</td></tr>
+</tbody></table></div>
+
+<h2 id="unknown-rate">The number that decides everything: the unknown rate</h2>
+<p>Every branch that comes back unknown is sent to GitHub on its own and costs a full paid run, exactly as today. Only green branches are bundled. So the saving depends almost entirely on how many branches are unknown.</p>
+<p>A workflow file is shared by all branches. If it contains one job that can <em>never</em> be judged locally (a macOS build, a deploy step that needs a secret), then that job is unknown on every branch, every branch takes the regular path, and git land saves nothing at all. The project's own overview lists this as open question number one.</p>
+
+<figure>
+  <div class="frame">
+    <div class="gauges" style="max-width:44rem">
+      <div class="gauge"><span>0% unknown</span><span class="bar"><i style="width:5%"></i></span><span class="v">1 paid run</span></div>
+      <div class="gauge"><span>25% unknown</span><span class="bar"><i style="width:30%"></i></span><span class="v">6 paid runs</span></div>
+      <div class="gauge"><span>50% unknown</span><span class="bar"><i style="width:55%"></i></span><span class="v">11 paid runs</span></div>
+      <div class="gauge"><span>100% unknown</span><span class="bar"><i style="width:100%"></i></span><span class="v">20 paid runs</span></div>
+    </div>
+  </div>
+  <figcaption><b>Arithmetic, not a measurement.</b> Twenty branches, one batch: paid runs = one for the batch plus one per unknown branch. Your own numbers come from <code>git land report</code>. This also ignores batches that fail on GitHub and have to be sent again.</figcaption>
+</figure>
+
+<p>What you can do about a high unknown rate:</p>
+<ul>
+  <li>Run <code>git land check</code> on a handful of real branches and read the reasons. That takes minutes and tells you whether to continue.</li>
+  <li>Fix what is fixable: runner images, <code>if_skipped</code>, a secrets file.</li>
+  <li>For jobs that can never run locally, the switch <code>batch.unknown_joins_batch = true</code> lets a branch join the batch anyway, with those jobs listed in the pull request as “not verified locally”. You then rely on GitHub's single batch run for them. It only applies when no job is red, at least one job is green, and every unknown is about the job itself (never a machine problem).</li>
+  <li>Or restructure the workflow so the unjudgeable job only applies when relevant files change, as the demo repository does.</li>
+</ul>
+
+<h2 id="act">How far the local test can be trusted</h2>
+<p><code>act</code> imitates GitHub's runners. It is not GitHub's runners. The project treats this honestly, but the evidence behind the rules is narrow:</p>
+<ul>
+  <li><strong>One version, one platform.</strong> All behaviour was recorded with <code>act</code> 0.2.89 on macOS on Apple silicon with Docker Desktop. Linux hosts and other versions were not tried.</li>
+  <li><strong>Matching on wording.</strong> The classifier recognises messages by fragments of text. A new <code>act</code> release that rewords a message produces “unknown” (safe), never a false green, but it can quietly raise your unknown rate.</li>
+  <li><strong>Toy workloads only.</strong> The experiments used a slim image and trivial steps. No real build, no large repository. <code>act</code> copies the whole checkout into every job, so big repositories may be slow.</li>
+  <li><strong>Runner images differ from GitHub's.</strong> The image you map to <code>ubuntu-latest</code> is not the machine GitHub uses. Missing tools in your image show up as red tests locally that would be green on GitHub.</li>
+  <li><strong>Things <code>act</code> silently ignores:</strong> job-level time limits, path and branch filters on triggers, <code>concurrency</code> groups. A job that GitHub would not even start may run locally, and the reverse.</li>
+  <li><strong>Never examined:</strong> a full disk, Docker dying mid-run, network loss mid-run, composite actions, <code>docker://</code> actions, workflows called from other repositories, parallel checks with service containers on fixed ports.</li>
+</ul>
+<p>The safety net for all of this is unchanged: GitHub still runs the batch before anything is merged. A wrong local green costs a failed batch, not a broken <code>develop</code>.</p>
+
+<h2 id="risks">Risks in the design itself</h2>
+<p>The first five come from the project's own risk list. The rest are observations made while writing this manual; the plans do not address them.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Risk</th><th>What it means for you</th><th>What softens it</th></tr></thead>
+<tbody>
+<tr><td><strong>Local and GitHub disagree</strong> (“drift”)</td><td>A batch that was green locally fails on GitHub. Many changes are blocked at once.</td><td>Drift detection: after <code>learning.drift_limit</code> disagreements the job's local green is no longer believed. The first failures still cost a batch each.</td></tr>
+<tr><td><strong>Your machine becomes the bottleneck</strong></td><td>With the machine lock, checks run one at a time per computer. Twenty branches with a 10-minute pipeline are over three hours of local testing, before the final batch check and any bisecting.</td><td>The result cache; jobs inside one check still run in parallel. Honestly: slow pipelines are a poor fit.</td></tr>
+<tr><td><strong>Agents bypass the gate</strong></td><td><code>--no-verify</code> brings the per-branch runs, and the cost, straight back.</td><td>One of the <a href="architecture.html#locks">two real locks</a>. You have to set it up yourself.</td></tr>
+<tr><td><strong>A large batch fails</strong></td><td>Everything in it waits until someone decides.</td><td>Small batch triggers; <code>git land retry</code> and <code>split</code>. A split costs one run per branch.</td></tr>
+<tr><td><strong>Branches conflict when merged</strong></td><td>A branch is dropped from the batch and must be rebased.</td><td>The rest of the batch continues. <code>status</code> names the files and says to rebase.</td></tr>
+<tr><td><strong>Changes land later</strong></td><td>A green branch waits for a trigger: by default up to 20 commits, 500 lines or 6 hours. Work that used to merge in minutes may take hours.</td><td>Lower the triggers, or type <code>git land go</code>.</td></tr>
+<tr><td><strong>Code review loses its unit</strong></td><td>Twenty branches arrive as one pull request. Reviewing change by change on GitHub is no longer the natural flow, and the plans do not say where human review happens.</td><td>Decide this before going live. Reviewing before <code>add</code> is one option.</td></tr>
+<tr><td><strong>Untrusted code runs on your computer</strong></td><td>Tests of AI-written branches run in Docker on your machine instead of on GitHub's disposable runners. The project's notes say <code>act</code> mounts the host's Docker socket into job containers by default, which is a wide door.</td><td>The GitHub token is blanked by default. Beyond that: do not put valuable secrets in <code>secrets_file</code>, and consider a dedicated machine or user account.</td></tr>
+<tr><td><strong>The cost moves, it does not vanish</strong></td><td>Runner minutes become local CPU time, electricity, disk for images and a busy laptop.</td><td>Usually far cheaper than hosted runners, but not free, and not measured.</td></tr>
+<tr><td><strong>The saving is unproven</strong></td><td>No real project has published before-and-after numbers. The plan itself says that measurement “is the result of the project”. <code>git land report</code> is an estimate built on assumptions.</td><td>Compare the report with your actual GitHub bill after a few weeks.</td></tr>
+</tbody></table></div>
+
+<h2 id="open">Questions the design has not settled</h2>
+<ol>
+  <li><strong>A job that is unknown on every branch.</strong> See <a href="#unknown-rate">above</a>. Decided per repository; default is strict.</li>
+  <li><strong>Merge style of the batch pull request.</strong> The plans assume a merge commit, which keeps each branch visible in history. Squashing is the alternative.</li>
+  <li><strong>Who merges the batch.</strong> Auto-merge when GitHub is green, or a human click. A setting (<code>handoff.auto_merge</code>), off by default.</li>
+  <li><strong>Which real lock.</strong> No credentials for agents, a GitHub ruleset, or both.</li>
+  <li><strong>The final batch check comes back unknown.</strong> Implemented as: run once more without cache, then leave the pool as it is and report.</li>
+  <li><strong>Flaky tests.</strong> Inside a batch, a red run is repeated before anyone is blamed. A single branch's own red is not repeated: a flaky test holds that branch until someone removes and re-adds it.</li>
+</ol>
+
+<h2 id="fit">Is it a good fit for you?</h2>
+<div class="cards">
+  <div class="card green"><h3>Likely a good fit</h3><p>Many small changes a day, mostly from agents.</p><p>CI runs on Linux runners and finishes in a few minutes.</p><p>Tests need few or no secrets.</p><p>You pay for runner minutes and it hurts.</p></div>
+  <div class="card amber"><h3>Think twice</h3><p>A long pipeline (tens of minutes per branch).</p><p>Several jobs with conditions or secrets.</p><p>Strict per-change review on GitHub.</p><p>Changes must reach <code>develop</code> within minutes.</p></div>
+  <div class="card red"><h3>Probably not</h3><p>The important jobs need macOS or Windows runners.</p><p>CI depends on cloud logins (OIDC) or live services.</p><p>Few pull requests a day: there is little to bundle.</p><p>Nobody can keep a machine with Docker running for it.</p></div>
+</div>
+
+<div class="next"><a href="architecture.html">← Architecture & hooks</a><a href="glossary.html">Glossary →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

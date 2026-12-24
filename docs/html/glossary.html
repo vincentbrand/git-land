@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html" class="current" aria-current="page">Glossary</a></li>
+<li><ul class="toc">
+<li><a href="#git-words">Git and GitHub words</a></li>
+<li><a href="#ci-words">Testing words</a></li>
+<li><a href="#land-words">git land's own words</a></li>
+</ul></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Glossary</h1>
+<p class="lede">Every term this manual leans on, in plain words. If a page lost you, the word is probably here.</p>
+
+<h2 id="git-words">Git and GitHub words</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Term</th><th>Plain meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>Repository</strong> (repo)</td><td>A project folder whose whole history Git keeps track of.</td></tr>
+<tr><td><strong>Commit</strong></td><td>A saved snapshot of the project at one moment, with a unique id such as <code>071da0b</code>.</td></tr>
+<tr><td><strong>Branch</strong></td><td>A named line of work: a copy of the project where a change is made without disturbing anyone else. Example: <code>agent/fix-login</code>.</td></tr>
+<tr><td><strong>Merge</strong></td><td>Combining the work of one branch into another.</td></tr>
+<tr><td><strong>Conflict</strong></td><td>Two branches changed the same lines differently, so Git cannot merge them without a person choosing.</td></tr>
+<tr><td><strong>Rebase</strong></td><td>Replaying a branch's changes on top of the newest version of the project, usually to resolve a conflict.</td></tr>
+<tr><td><strong>Remote</strong></td><td>A copy of the repository somewhere else, usually on GitHub. The main one is conventionally called <code>origin</code>.</td></tr>
+<tr><td><strong>Push</strong></td><td>Sending your commits from your computer to a remote.</td></tr>
+<tr><td><strong>Clone</strong></td><td>A complete, independent copy of a repository.</td></tr>
+<tr><td><strong>Worktree</strong></td><td>An extra working folder attached to the same repository, showing a different branch. Lets several people or agents work side by side from one repository.</td></tr>
+<tr><td><strong>Tree</strong></td><td>Git's fingerprint of the exact file contents at a commit. Two commits with identical files have the same tree.</td></tr>
+<tr><td><strong>Tag</strong></td><td>A permanent name for one commit, typically a release such as <code>v1.2.0</code>.</td></tr>
+<tr><td><strong>Hook</strong></td><td>A script Git runs automatically at a set moment. The <strong>pre-push hook</strong> runs just before a push and can cancel it.</td></tr>
+<tr><td><strong>Pull request</strong> (PR)</td><td>A proposal on GitHub to merge one branch into another, where tests run and people review.</td></tr>
+<tr><td><strong>develop / staging / main</strong></td><td>The three long-lived branches this project assumes: work is collected in <code>develop</code>, promoted to <code>staging</code>, then released from <code>main</code>.</td></tr>
+<tr><td><strong>gh</strong></td><td>GitHub's official command-line program, for opening pull requests and the like without a browser.</td></tr>
+<tr><td><strong>Ruleset</strong></td><td>A GitHub setting that restricts who may create, change or delete branches.</td></tr>
+<tr><td><strong>PATH</strong></td><td>The list of folders your computer searches when you type a command name.</td></tr>
+</tbody></table></div>
+
+<h2 id="ci-words">Testing words</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Term</th><th>Plain meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>CI</strong> (continuous integration)</td><td>Automatic tests that run every time a change is proposed.</td></tr>
+<tr><td><strong>GitHub Actions</strong></td><td>GitHub's built-in CI service.</td></tr>
+<tr><td><strong>Workflow</strong></td><td>A file in <code>.github/workflows/</code> describing what CI should do and when.</td></tr>
+<tr><td><strong>Job</strong></td><td>One independent piece of a workflow, such as “run the Python tests”. A workflow usually has several.</td></tr>
+<tr><td><strong>Step</strong></td><td>One command inside a job.</td></tr>
+<tr><td><strong>Runner</strong></td><td>The computer that executes a job. GitHub rents these out by the minute.</td></tr>
+<tr><td><strong>Runner label</strong></td><td>The kind of runner a job asks for, such as <code>ubuntu-latest</code> or <code>macos-latest</code>.</td></tr>
+<tr><td><strong>Secret</strong></td><td>A password or key stored on GitHub and handed to jobs that need it.</td></tr>
+<tr><td><strong>OIDC</strong></td><td>A way for a GitHub job to prove its identity to a cloud provider without a stored password. Only GitHub can do it.</td></tr>
+<tr><td><strong>Docker</strong></td><td>Software that runs programs in sealed-off boxes called containers.</td></tr>
+<tr><td><strong>Container</strong></td><td>One such box: a small, disposable, pretend computer.</td></tr>
+<tr><td><strong>Image</strong></td><td>The template a container is started from: a ready-made disk with an operating system and tools.</td></tr>
+<tr><td><strong>act</strong></td><td>A free program that reads GitHub workflow files and runs their jobs locally in Docker containers.</td></tr>
+<tr><td><strong>Flaky test</strong></td><td>A test that sometimes fails without the code being wrong.</td></tr>
+</tbody></table></div>
+
+<h2 id="land-words">git land's own words</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Term</th><th>Plain meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>Agent</strong></td><td>An AI coding assistant that writes changes and commits them to its own branch.</td></tr>
+<tr><td><strong>Local check</strong></td><td>Running the project's CI jobs on your own computer with <code>act</code>.</td></tr>
+<tr><td><strong>Verdict</strong></td><td>The answer of a local check: <span class="chip green">green</span>, <span class="chip red">red</span> or <span class="chip amber">unknown</span>.</td></tr>
+<tr><td><strong>Reason code</strong></td><td>The short fixed label explaining a red or unknown, such as <code>missing-secret</code>.</td></tr>
+<tr><td><strong>Preflight</strong></td><td>Reading the workflow files before running anything, to spot jobs that cannot be judged locally.</td></tr>
+<tr><td><strong>Classifier</strong></td><td>The part that reads <code>act</code>'s output and decides each job's verdict.</td></tr>
+<tr><td><strong>Queue</strong></td><td>The waiting line of branches to be checked.</td></tr>
+<tr><td><strong>Entry</strong></td><td>One row in the queue: a branch at one exact commit.</td></tr>
+<tr><td><strong>Worker</strong></td><td>The process that takes entries from the queue and checks them.</td></tr>
+<tr><td><strong>Scratch checkout</strong></td><td>A private, temporary copy of one commit in which a check runs.</td></tr>
+<tr><td><strong>State directory</strong></td><td><code>.git/land/</code>: where git land keeps its database, logs and temporary copies.</td></tr>
+<tr><td><strong>Held</strong></td><td>Kept on your machine and waiting for a person or agent to act. Red and conflict entries are held.</td></tr>
+<tr><td><strong>Batch pool</strong></td><td>The green branches waiting to be bundled.</td></tr>
+<tr><td><strong>Trigger</strong></td><td>A condition that closes the pool and starts a batch: enough commits, enough lines, enough hours, or a manual <code>go</code>.</td></tr>
+<tr><td><strong>Batch</strong></td><td>A bundle of green branches merged together and sent as one pull request.</td></tr>
+<tr><td><strong>Integration branch</strong></td><td>The temporary branch that holds a batch: <code>land/batch-7</code>.</td></tr>
+<tr><td><strong>Final run</strong></td><td>The extra local check of the merged batch, proving the branches work <em>together</em>.</td></tr>
+<tr><td><strong>Bisect</strong></td><td>Finding the one branch that breaks a batch by testing halves of it.</td></tr>
+<tr><td><strong>Target branch</strong></td><td>Where batches land. <code>develop</code> by default.</td></tr>
+<tr><td><strong>Handoff</strong></td><td>Giving something to GitHub: pushing a branch and opening its pull request.</td></tr>
+<tr><td><strong>Regular path</strong></td><td>Sending a single branch to GitHub as its own ordinary pull request, the way it worked before git land. Used for unknown branches.</td></tr>
+<tr><td><strong>Push gate</strong></td><td>The pre-push hook that refuses pushes git land did not record.</td></tr>
+<tr><td><strong>Lock</strong> (the “real” kind)</td><td>A measure that cannot be bypassed from an agent's shell: no push credentials, or a GitHub ruleset.</td></tr>
+<tr><td><strong>Skip list</strong></td><td>Jobs that keep coming back unknown and are therefore no longer attempted locally. Planned.</td></tr>
+<tr><td><strong>Regular pull request</strong></td><td>An ordinary pull request for one branch, used for branches that could not be judged locally and after a split.</td></tr>
+<tr><td><strong>Held</strong></td><td>An entry that waits for a human decision, for example the branches of a batch that failed on GitHub.</td></tr>
+<tr><td><strong>Culprit</strong></td><td>The branch whose addition turns a batch red, although it is green on its own.</td></tr>
+<tr><td><strong>Runner (background runner)</strong></td><td><code>git land run</code>: the process that picks up, checks, batches and hands off by itself. Not to be confused with GitHub's runners.</td></tr>
+<tr><td><strong>Pickup</strong></td><td>The runner adding a watched branch to the queue once it has been quiet for a while.</td></tr>
+<tr><td><strong>Skip list</strong></td><td>Jobs no longer tried locally because they keep coming back unknown for the same reason.</td></tr>
+<tr><td><strong>Demoted</strong></td><td>A job whose local green is no longer believed, because GitHub disagreed too often.</td></tr>
+<tr><td><strong>Drift</strong></td><td>A job that is green locally but red on GitHub: the local imitation has drifted from the real thing. After a set number of these, the job is demoted.</td></tr>
+<tr><td><strong>Stand-in</strong></td><td>A small script that pretends to be <code>act</code> or <code>gh</code> in the project's own tests.</td></tr>
+</tbody></table></div>
+
+<div class="next"><a href="limitations.html">← Status & known limits</a><span></span></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>
