@@ -171,14 +171,26 @@ the differences it knows of:
   `event.pull_request.{head,base}.repo.full_name` / `head.repo.fork`. A
   job with a step `if:` on anything else (`github.actor`, labels,
   `head_ref`, ...), or that reads a `github.event.*` field the local event
-  lacks, is **unknown** (`untrusted-context`), never green. A script that
-  reads `$GITHUB_ACTOR` or the event file itself cannot be seen.
+  lacks, is **unknown** (`untrusted-context`), never green. So is a job
+  that reads the branch name (`head_ref`, `ref_name`), that has a step
+  `if:` on `env.ACT`, `runner.arch` or an `env` entry computed from such a
+  value, or whose local composite action does any of this. A program or a
+  script file that reads `$GITHUB_ACTOR`, `$ACT` or the event file itself
+  cannot be seen.
+- **History.** GitHub checks out one commit unless a job asks for
+  `fetch-depth: 0`; locally the whole history is there, but no remote and
+  no tags. A job whose steps run `git fetch`, `git describe`,
+  `git diff HEAD^`, or read older commits without `fetch-depth: 0`, is
+  unknown. Git commands inside script files are not seen.
+- **Processor.** On Apple silicon jobs run on arm64 Linux, on GitHub and
+  most other runners on x64. Green here does not show that x64-only code
+  or images work.
 - **Results belong to the tree, not the commit.** A result is kept per
   tree and settings and reused for any commit with the same content. A job
-  that depends on commit history or metadata (commit-message lint, DCO,
-  `git describe`, a diff against the base branch) is therefore not run
-  again for a merge commit with the same tree. Set `[act] cache = false`
-  in a repository with such jobs.
+  whose steps read the history (`git log`, a diff against the base
+  branch) is not kept. When a script file or a tool does the reading
+  (commit-message lint, DCO), git-land cannot see it: set
+  `[act] cache = false` in a repository with such jobs.
 - **Flaky jobs.** When two real runs of the same tree disagree (red, then
   green, or the reverse), nothing is kept for that tree any more: every
   later check runs, and a green job that was red before is marked `flaky`.

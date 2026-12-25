@@ -276,7 +276,8 @@ exit 1</code></pre>
   <li>it asks for a GitHub identity token (<code>oidc</code>);</li>
   <li>it calls a workflow from another repository (<code>reusable-remote</code>);</li>
   <li>two jobs would be indistinguishable in the output (<code>ambiguous-job</code>);</li>
-  <li>the workflow file cannot be read reliably (<code>workflow-unreadable</code>).</li>
+  <li>the workflow file cannot be read reliably (<code>workflow-unreadable</code>);</li>
+  <li>it reads something that is not the same here as on GitHub, or does something only GitHub can answer (<code>untrusted-context</code>): a step condition on <code>github.actor</code>, <code>env.ACT</code> or <code>runner.arch</code>, the branch name, a list of changed files, commits GitHub would not check out. Local composite actions are read the same way.</li>
 </ul>
 <p>Marked jobs do not stop the others from running. If <em>every</em> job is marked, <code>act</code> is not started at all, which costs no Docker time.</p>
 
@@ -285,6 +286,7 @@ exit 1</code></pre>
 <pre><code>act pull_request --json --rm --pull=false --action-offline-mode \
     -P ubuntu-latest=&lt;image&gt;            <span class="c"># one per configured label</span>
     -s GITHUB_TOKEN=                    <span class="c"># blank, unless pass_github_token is on</span>
+    --env-file /dev/null --no-recurse   <span class="c"># no committed .env, no workflows in subfolders: GitHub ignores both</span>
     -e .git/land/events/&lt;id&gt;.json       <span class="c"># a made-up pull request aimed at your target branch</span>
     --action-cache-path … --cache-server-path … \
     --artifact-server-path … --artifact-server-port &lt;free port&gt;</code></pre>

@@ -208,7 +208,8 @@ git land doctor</code></pre>
 <p>Your workflow says things like <code>runs-on: ubuntu-latest</code>. On GitHub that label means “one of GitHub's Ubuntu machines”. Locally, <em>you</em> must say which Docker image plays that role:</p>
 <pre><code><span class="c"># .git-land.toml</span>
 [act.platforms]
-ubuntu-latest = "catthehacker/ubuntu:act-latest"</code></pre>
+ubuntu-latest = "catthehacker/ubuntu:act-latest"
+ubicloud-standard-2 = "catthehacker/ubuntu:act-24.04"   <span class="c"># runners of another company work the same way</span></code></pre>
 <p>If you already have an <code>.actrc</code> with <code>-P ubuntu-latest=…</code> lines, those are used and you can skip this. A job whose label has no image is reported unknown (<code>unsupported-runner</code>), on purpose: <code>act</code> would otherwise quietly run it on some other image and the result would mean nothing. Labels for macOS and Windows can never be mapped; those jobs are always unknown.</p>
 <p>Then download the image once (<code>docker pull …</code>). By default git land tells <code>act</code> not to pull on every check.</p></li>
 
