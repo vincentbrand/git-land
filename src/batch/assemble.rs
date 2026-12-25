@@ -1585,6 +1585,12 @@ pub(super) fn assemble_locked(
 /// exactly that pool on exactly that target ended without a batch.
 pub const RETRY_AFTER_FAILURE_SECONDS: i64 = 30 * 60;
 
+/// Forget the last failure, so an automatic trigger tries the same pool
+/// again now.
+pub(super) fn forget_failure(queue: &Queue) -> Result<()> {
+    meta_set(queue.conn(), LAST_FAILURE_KEY, "")
+}
+
 /// True when an automatic trigger should not start an assembly right now:
 /// the last one ended without a batch, the pool and the target are still
 /// the same, and less than [`RETRY_AFTER_FAILURE_SECONDS`] have passed.

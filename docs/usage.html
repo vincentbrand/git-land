@@ -217,7 +217,7 @@ next:          fix the failure, commit to agent/broken-test and run `git land ad
 <p>The full list has 39 codes; it is in <code>src/engine/reason.rs</code>. Codes never change meaning.</p>
 <h3>What happens to an unknown branch</h3>
 <p>It is pushed under its own name and gets an ordinary pull request with the label <code>land:unverified-locally</code>, so GitHub judges it. Its state becomes <code>regular</code>, and <code>landed</code> once that pull request is merged. If GitHub says red, the pull request stays open and <code>git land status</code> shows it; commit a fix and <code>git land add</code> again, and the same pull request is updated.</p>
-<p>One exception: an unknown that is the machine's fault (Docker down, image missing, timeout) is <em>not</em> sent. Sending it would turn a local outage into paid runs. It is tried again locally twice, five minutes apart, and then held with a reason that says how to release it.</p>
+<p>One exception: an unknown that is the machine's fault (Docker down, image missing, timeout) is <em>not</em> sent. Sending it would turn a local outage into paid runs. While Docker is not running nothing is checked at all: the branch stays <code>queued</code> and goes on when Docker is back. For other causes it is tried again locally twice, five minutes apart, and then held with a reason that says how to release it.</p>
 
 <h2 id="gate">When a push is refused</h2>
 <p>After <code>git land init</code>, a normal <code>git push</code> to your main remote is checked by the gate first:</p>

@@ -767,6 +767,7 @@ mod tests {
     #[test]
     fn owner_is_alive_until_dropped_and_tokens_are_unique() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("common dir")).unwrap();
         let state = StateDir::new(tmp.path().join("common dir").join("land"));
         let first = Owner::create(&state, 42).unwrap();
         let second = Owner::create(&state, 42).unwrap();

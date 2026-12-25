@@ -11,6 +11,7 @@
 //! process dies, so a crash never leaves a stale lock behind.
 
 pub mod db;
+pub mod logs;
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -70,6 +71,7 @@ impl StateDir {
     /// Create the directory, `logs/`, `worktrees/` and the `lock` file.
     /// Safe to call any number of times and from several processes at once.
     pub fn ensure(&self) -> Result<()> {
+        self.repository_exists()?;
         for dir in [self.root.clone(), self.logs_dir(), self.worktrees_dir()] {
             std::fs::create_dir_all(&dir).map_err(|err| Error::path("create", &dir, err))?;
         }
@@ -119,7 +121,21 @@ impl StateDir {
         }
     }
 
+    /// The state directory is made in a repository, never the other way
+    /// round: when the repository was moved or deleted under a running
+    /// process, nothing of it is built again in the old place.
+    fn repository_exists(&self) -> Result<()> {
+        match self.root.parent() {
+            Some(parent) if !parent.is_dir() => Err(Error::State(format!(
+                "the repository {} is gone",
+                parent.display()
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     fn open_lock_file(&self) -> Result<File> {
+        self.repository_exists()?;
         std::fs::create_dir_all(&self.root)
             .map_err(|err| Error::path("create", &self.root, err))?;
         let path = self.lock_path();
@@ -151,8 +167,19 @@ mod tests {
 
     fn state() -> (tempfile::TempDir, StateDir) {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("common dir")).unwrap();
         let state = StateDir::new(tmp.path().join("common dir").join("land"));
         (tmp, state)
+    }
+
+    #[test]
+    fn nothing_is_built_where_the_repository_is_gone() {
+        let (tmp, state) = state();
+        std::fs::remove_dir(tmp.path().join("common dir")).unwrap();
+        let err = state.ensure().unwrap_err().to_string();
+        assert!(err.contains("is gone"), "{err}");
+        assert!(state.open_db().is_err() && state.try_lock().is_err());
+        assert!(!tmp.path().join("common dir").exists());
     }
 
     #[test]

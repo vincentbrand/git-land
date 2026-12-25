@@ -23,6 +23,7 @@ fn limits(concurrency: usize) -> Limits {
     Limits {
         max_checks: None,
         concurrency: Some(concurrency),
+        ..Limits::default()
     }
 }
 
@@ -185,6 +186,7 @@ fn the_concurrency_limit_is_respected_and_used() {
         &Limits {
             max_checks: Some(4),
             concurrency: Some(2),
+            ..Limits::default()
         },
         &|c, w, s, o| fake.check(c, w, s, o),
     )
@@ -233,6 +235,7 @@ fn once_checks_one_entry_and_leaves_the_rest_queued() {
     let once = Limits {
         max_checks: Some(1),
         concurrency: None,
+        ..Limits::default()
     };
     let summary =
         worker::run_pending_with(&ctx, &once, &|c, w, s, o| fake.check(c, w, s, o)).unwrap();
@@ -246,6 +249,7 @@ fn once_checks_one_entry_and_leaves_the_rest_queued() {
     let none = Limits {
         max_checks: Some(0),
         concurrency: None,
+        ..Limits::default()
     };
     let summary =
         worker::run_pending_with(&ctx, &none, &|c, w, s, o| fake.check(c, w, s, o)).unwrap();
@@ -310,6 +314,7 @@ fn a_green_result_for_a_moved_branch_never_reaches_the_pool() {
     let once = Limits {
         max_checks: Some(1),
         concurrency: None,
+        ..Limits::default()
     };
     let summary =
         worker::run_pending_with(&ctx, &once, &|c, w, s, o| fake.check(c, w, s, o)).unwrap();

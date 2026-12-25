@@ -178,6 +178,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::context::Context;
+use crate::docker;
 use crate::engine::{self, JobResult, Verdict};
 use crate::error::Result;
 use crate::queue::Queue;
@@ -214,6 +215,12 @@ fn notice(text: &str) {
         Some(notice) => notice(text),
         None => eprintln!("git-land: {text}"),
     }
+}
+
+/// Docker is back: a pool whose last assembly failed for lack of it is
+/// tried again without waiting.
+pub(crate) fn docker_is_back(queue: &Queue) -> Result<()> {
+    assemble::forget_failure(queue)
 }
 
 /// Called whenever the batch pool may have changed: after `git land add`,
@@ -258,7 +265,9 @@ pub fn on_pool_changed_with(ctx: &Context, checker: Checker<'_>) -> Result<Vec<A
         let Some(fired) = progress.fired else {
             break;
         };
-        if assemble::backing_off(ctx, &queue, &progress.pool)? {
+        if assemble::backing_off(ctx, &queue, &progress.pool)?
+            || docker::still_down(queue.conn())?.is_some()
+        {
             break;
         }
         notice(&format!(
@@ -278,6 +287,14 @@ pub fn on_pool_changed_with(ctx: &Context, checker: Checker<'_>) -> Result<Vec<A
         drop(lock);
         notice(&summary_line(&assembly));
         let ready = assembly.is_ready();
+        let jobs = assembly
+            .batch
+            .as_ref()
+            .and_then(|batch| batch.result.as_ref())
+            .map(|result| &result.jobs[..]);
+        if !ready && jobs.is_some_and(docker::was_missing) {
+            docker::note_missing(queue.conn(), ctx.clock.now())?;
+        }
         done.push(assembly);
         // Only a batch that took branches out of the pool can leave a
         // pool that is worth another look.
