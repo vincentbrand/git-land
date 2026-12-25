@@ -936,9 +936,9 @@ impl GitHub {
     /// branch does not exist there. Asks the remote (`git ls-remote`).
     pub fn remote_branch_sha(&self, branch: &str) -> GhResult<Option<String>> {
         let full = format!("refs/heads/{branch}");
-        let stdout = self
-            .git
-            .run(["ls-remote", "--", self.remote.as_str(), full.as_str()])?;
+        let stdout =
+            self.git
+                .run_network(["ls-remote", "--", self.remote.as_str(), full.as_str()])?;
         Ok(stdout.lines().find_map(|line| {
             let (sha, name) = line.split_once('\t')?;
             (name == full).then(|| sha.to_string())
@@ -987,7 +987,7 @@ impl GitHub {
             });
         }
         let refspec = format!("{sha}:{full}");
-        let output = self.git.run_unchecked([
+        let output = self.git.run_network_unchecked([
             "push",
             "--porcelain",
             "--no-follow-tags",
@@ -1035,7 +1035,7 @@ impl GitHub {
         let full = format!("refs/heads/{branch}");
         let lease = format!("--force-with-lease={full}:{expected}");
         let refspec = format!("{sha}:{full}");
-        let output = self.git.run_unchecked([
+        let output = self.git.run_network_unchecked([
             "push",
             "--porcelain",
             "--no-follow-tags",

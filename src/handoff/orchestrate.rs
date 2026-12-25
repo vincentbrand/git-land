@@ -1878,7 +1878,7 @@ impl<'a> Stepper<'a> {
             self.remote()
         );
         // Best effort: without it the next batch may collide once more.
-        let _ = self.git.run_unchecked([
+        let _ = self.git.run_network_unchecked([
             "fetch",
             "--quiet",
             "--no-tags",
@@ -1933,7 +1933,7 @@ impl<'a> Stepper<'a> {
                 "+refs/heads/{target}:refs/remotes/{}/{target}",
                 self.remote()
             );
-            self.git.run([
+            self.git.run_network([
                 "fetch",
                 "--quiet",
                 "--no-tags",
