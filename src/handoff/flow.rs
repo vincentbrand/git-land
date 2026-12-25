@@ -117,6 +117,7 @@ pub fn submit_noting(
     };
     record_owner(conn, &handoff, &pr, created)?;
     set_pr(conn, handoff.id, pr.number, &pr.url, now())?;
+    retire_mark(conn, &handoff)?;
     get_handoff(conn, handoff.id)
 }
 
@@ -126,13 +127,15 @@ pub fn submit_noting(
 // followed like ours, but never merged, closed or changed. Ours carry a
 // random mark in their text that was stored here before `gh pr create` ran,
 // so a PR whose number was never learned (a crash, a lost answer) is still
-// known as ours. The mark is no secret once a PR is public; it tells apart,
-// it does not protect.
+// known as ours. The mark is no secret once a PR is public, and a person may
+// copy the text into a PR of their own. So it counts for one PR only: once
+// the number of ours is on record the mark is retired, and from then on the
+// recorded URL says which PR is ours.
 
-/// The mark of this clone for PRs of one branch on one remote; made and
-/// stored at the first call.
+/// The mark for the next PR of one branch on one remote; made and stored
+/// at the first call, and again after [`retire_mark`].
 fn pr_token(conn: &Connection, handoff: &Handoff) -> Result<String> {
-    let key = format!("handoff.pr_token.{}.{}", handoff.remote, handoff.ref_name);
+    let key = pr_token_key(handoff);
     if let Some(token) = meta_get(conn, &key)?.filter(|token| !token.is_empty()) {
         return Ok(token);
     }
@@ -140,6 +143,20 @@ fn pr_token(conn: &Connection, handoff: &Handoff) -> Result<String> {
         conn.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
     meta_set(conn, &key, &token)?;
     Ok(token)
+}
+
+fn pr_token_key(handoff: &Handoff) -> String {
+    format!("handoff.pr_token.{}.{}", handoff.remote, handoff.ref_name)
+}
+
+/// The number of the PR of `handoff` is on record: when it is ours, no
+/// other PR is ours for carrying its mark. Call it after `set_pr`, so a
+/// crash in between leaves the mark valid.
+pub fn retire_mark(conn: &Connection, handoff: &Handoff) -> Result<()> {
+    if meta_get(conn, &owner_key(handoff.id))?.as_deref() == Some(OURS) {
+        meta_set(conn, &pr_token_key(handoff), "")?;
+    }
+    Ok(())
 }
 
 fn token_mark(token: &str) -> String {
@@ -154,8 +171,8 @@ const OURS: &str = "ours";
 const THEIRS: &str = "theirs:";
 
 /// Was this open PR on the branch of `handoff` opened by somebody else?
-/// Ours carries the mark, or is the recorded PR of an earlier commit of
-/// the branch that did (its text may have been edited since).
+/// Ours is the recorded PR of this or an earlier commit of the branch (its
+/// text may have been edited since), or carries a mark that is not retired.
 pub fn is_foreign(conn: &Connection, handoff: &Handoff, pr: &PullRequest) -> Result<bool> {
     if pr.body.contains(&token_mark(&pr_token(conn, handoff)?)) {
         return Ok(false);

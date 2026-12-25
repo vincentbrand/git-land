@@ -284,6 +284,35 @@ fn a_husky_hook_still_runs_and_init_repairs_what_husky_overwrites() {
     }
 }
 
+/// Finding: a hook line written a little differently was not recognised,
+/// and the user's hook was skipped without a word.
+#[test]
+fn other_ways_to_write_the_husky_line_run_the_users_hook_too() {
+    for line in [
+        ". \"$(dirname -- \"$0\")/h\"",
+        ". \"${0%/*}/h\" ",
+        ". ${0%/*}/h",
+        ". \"$(dirname \"$0\")/h\" \"$@\"",
+        "  . \"$(dirname \"$0\")/h\"",
+    ] {
+        husky_keeps_working((&format!("#!/usr/bin/env sh\n{line}"), HUSKY_H_9_1));
+    }
+}
+
+#[test]
+fn a_hook_in_huskys_folder_that_is_not_huskys_is_pointed_out() {
+    let repo = TestRepo::new();
+    let origin = repo.add_origin();
+    husky_install(&repo, ("#!/usr/bin/env sh\nexit 0", HUSKY_H_9_1));
+    repo.land(&["init"]).assert_success();
+    let sha = repo.branch("agent/x", &[("x.txt", "x\n")]);
+    record_regular(&repo, "agent/x", &sha);
+    let run = push(&repo, &["origin", "agent/x"]);
+    run.assert_success();
+    assert!(run.stderr.contains("not a husky hook"), "{}", run.stderr);
+    assert!(remote_sha(&repo, &origin, "refs/heads/agent/x").is_some());
+}
+
 fn husky_keeps_working(version: (&str, &str)) {
     let repo = TestRepo::new();
     let origin = repo.add_origin();
