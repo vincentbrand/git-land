@@ -514,7 +514,7 @@ fn a_binary_in_a_path_with_spaces_and_quotes_installs_and_gates() {
     let dir = repo.root().join("my tools/it's here");
     std::fs::create_dir_all(&dir).unwrap();
     let copy = dir.join("git-land");
-    std::fs::copy(common::bin(), &copy).unwrap();
+    common::write_executable(&copy, &std::fs::read(common::bin()).unwrap());
     let init = || -> Run {
         let command = repo.land_command(repo.path());
         let envs: Vec<_> = command

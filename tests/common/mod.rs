@@ -461,14 +461,31 @@ pub fn isolated_path_dir(dir: &Path) -> PathBuf {
 pub fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     std::fs::create_dir_all(dir).expect("create script dir");
     let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("make script executable");
-    }
+    write_executable(&path, format!("#!/bin/sh\n{body}\n").as_bytes());
     path
+}
+
+/// Write `content` to `path` and make it executable.
+///
+/// A child process does the writing. If this process held the file open for
+/// writing, a process that another test thread spawns at that moment would
+/// inherit the descriptor, and on Linux running the file would then fail
+/// with "Text file busy".
+pub fn write_executable(path: &Path, content: &[u8]) {
+    use std::io::Write;
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start sh to write an executable");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(content)
+        .expect("write executable");
+    assert!(child.wait().unwrap().success(), "write {}", path.display());
 }
 
 /// A TOML basic string for `value`, quotes included; for building config

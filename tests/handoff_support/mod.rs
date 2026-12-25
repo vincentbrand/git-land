@@ -12,7 +12,7 @@ use git_land::handoff::{self, GitHub, Handoff, NewHandoff};
 use git_land::Context;
 use serde_json::Value;
 
-use crate::common::{gh_standin, toml_str, Run, TestRepo, BASE_TIME};
+use crate::common::{gh_standin, toml_str, write_executable, Run, TestRepo, BASE_TIME};
 
 /// The stand-in, copied into a directory with a space in its name, and its
 /// state directory (also with a space).
@@ -26,12 +26,8 @@ impl Gh {
         let bin_dir = repo.root().join("gh stand-in");
         std::fs::create_dir_all(&bin_dir).unwrap();
         let bin = bin_dir.join("gh");
-        std::fs::copy(gh_standin(), &bin).expect("copy the gh stand-in");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let standin = std::fs::read(gh_standin()).expect("read the gh stand-in");
+        write_executable(&bin, &standin);
         let dir = repo.root().join("gh state");
         std::fs::create_dir_all(&dir).unwrap();
         Gh { bin, dir }
