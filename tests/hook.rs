@@ -235,9 +235,26 @@ fn a_second_foreign_hook_is_refused_and_nothing_is_touched() {
 }
 
 /// What husky 9 writes for every hook, and the part of its `h` that finds
-/// the user's hook.
-const HUSKY_SHIM: &str = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"";
-const HUSKY_H: &str = "#!/usr/bin/env sh
+/// the user's hook, as the published packages have them: 9.0.1 to 9.0.11,
+/// 9.1.0 (the old hook line with the new `h`), 9.1.1 to 9.1.7.
+const HUSKY: [(&str, &str); 3] = [
+    ("#!/usr/bin/env sh\n. \"${0%/*}/h\"", HUSKY_H_9_0),
+    ("#!/usr/bin/env sh\n. \"${0%/*}/h\"", HUSKY_H_9_1),
+    ("#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"", HUSKY_H_9_1),
+];
+const HUSKY_H_9_0: &str = "#!/usr/bin/env sh
+h=\"${0##*/}\"
+s=\"${0%/*/*}/$h\"
+
+[ ! -f \"$s\" ] && exit 0
+[ \"$HUSKY\" = \"0\" ] && exit 0
+
+sh -e \"$s\" \"$@\"
+c=$?
+[ $c != 0 ] && echo \"husky - $h script failed (code $c)\"
+exit $c
+";
+const HUSKY_H_9_1: &str = "#!/usr/bin/env sh
 n=$(basename \"$0\")
 s=$(dirname \"$(dirname \"$0\")\")/$n
 
@@ -246,24 +263,31 @@ s=$(dirname \"$(dirname \"$0\")\")/$n
 
 sh -e \"$s\" \"$@\"
 c=$?
+[ $c != 0 ] && echo \"husky - $n script failed (code $c)\"
 exit $c
 ";
 
 /// What `npm install` does in a repository with husky 9.
-fn husky_install(repo: &TestRepo) {
+fn husky_install(repo: &TestRepo, (shim, h): (&str, &str)) {
     let shims = repo.path().join(".husky").join("_");
     std::fs::create_dir_all(&shims).unwrap();
     std::fs::write(shims.join(".gitignore"), "*").unwrap();
-    std::fs::write(shims.join("h"), HUSKY_H).unwrap();
-    common::write_executable(&shims.join("pre-push"), HUSKY_SHIM.as_bytes());
+    std::fs::write(shims.join("h"), h).unwrap();
+    common::write_executable(&shims.join("pre-push"), shim.as_bytes());
     repo.git(&["config", "core.hooksPath", ".husky/_"]);
 }
 
 #[test]
 fn a_husky_hook_still_runs_and_init_repairs_what_husky_overwrites() {
+    for version in HUSKY {
+        husky_keeps_working(version);
+    }
+}
+
+fn husky_keeps_working(version: (&str, &str)) {
     let repo = TestRepo::new();
     let origin = repo.add_origin();
-    husky_install(&repo);
+    husky_install(&repo, version);
     let (body, log) = team_hook(&repo);
     std::fs::write(repo.path().join(".husky").join("pre-push"), body).unwrap();
     repo.land(&["init"]).assert_success();
@@ -285,7 +309,7 @@ fn a_husky_hook_still_runs_and_init_repairs_what_husky_overwrites() {
     push(&repo, &["origin", "agent/x"]).assert_success();
 
     // husky writes its shim over ours; init puts ours back.
-    husky_install(&repo);
+    husky_install(&repo, version);
     assert_eq!(
         hook::status(&context(&repo)).unwrap().state,
         hook::HookState::Foreign
@@ -303,7 +327,7 @@ fn a_husky_hook_still_runs_and_init_repairs_what_husky_overwrites() {
     );
     assert_eq!(
         std::fs::read_to_string(shims.join("pre-push.local")).unwrap(),
-        HUSKY_SHIM
+        version.0
     );
     repo.branch("agent/y", &[("y.txt", "y\n")]);
     assert_blocked(&push(&repo, &["origin", "agent/y"]), "git land add agent/y");
