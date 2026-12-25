@@ -1,0 +1,16 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Use token and var
+        env:
+          TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          REGION: ${{ vars.DEPLOY_REGION }}
+          GH: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "token length=${#TOKEN} region=[$REGION] github_token length=${#GH}"
+      - name: Conditional on secret
+        if: ${{ secrets.DEPLOY_TOKEN != '' }}
+        run: echo "only with secret"

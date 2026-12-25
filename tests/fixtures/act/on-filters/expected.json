@@ -1,0 +1,25 @@
+{
+  "scenario": "on-filters",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "green",
+  "jobs": {
+    "ci.yml:filtered": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output",
+      "note": "act ignores branches/paths/types filters; GitHub would not run this job for this PR"
+    }
+  }
+}

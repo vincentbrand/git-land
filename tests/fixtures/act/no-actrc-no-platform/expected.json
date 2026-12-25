@@ -1,0 +1,25 @@
+{
+  "scenario": "no-actrc-no-platform",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": false
+  },
+  "run_reason": "act-fatal",
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:build": {
+      "verdict": "unknown",
+      "reason": "act-fatal",
+      "decided_by": "run"
+    }
+  },
+  "note": "no -P and no actrc: act asks an interactive question, gets EOF and dies"
+}

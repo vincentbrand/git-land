@@ -1,0 +1,40 @@
+name: Services
+on: [pull_request]
+jobs:
+  # Job runs "on the runner": GitHub reaches the service through the mapped port on localhost.
+  svc-localhost:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 55432:5432
+    steps:
+      - name: Connect to service
+        run: |
+          node -e "
+          const net=require('net');let n=0;
+          const go=()=>{const s=net.connect(55432,'localhost');
+            s.on('connect',()=>{console.log('service reachable');process.exit(0)});
+            s.on('error',e=>{if(++n>20){console.error('unreachable',e.message);process.exit(1)};setTimeout(go,500)})};
+          go()"
+  # Job runs in a container: GitHub reaches the service by its name.
+  svc-hostname:
+    runs-on: ubuntu-latest
+    container: node:22-trixie-slim
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+    steps:
+      - name: Connect to service
+        run: |
+          node -e "
+          const net=require('net');let n=0;
+          const go=()=>{const s=net.connect(5432,'db');
+            s.on('connect',()=>{console.log('service reachable');process.exit(0)});
+            s.on('error',e=>{if(++n>20){console.error('unreachable',e.message);process.exit(1)};setTimeout(go,500)})};
+          go()"

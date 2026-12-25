@@ -1,0 +1,25 @@
+{
+  "scenario": "reusable-j-call",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "call",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "red",
+  "jobs": {
+    "caller.yml:call": {
+      "verdict": "red",
+      "reason": "step-failed",
+      "decided_by": "output",
+      "failed_step": "Inner tests"
+    }
+  }
+}

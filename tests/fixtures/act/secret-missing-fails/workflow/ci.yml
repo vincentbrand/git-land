@@ -1,0 +1,12 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Use token
+        env:
+          TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          test -n "$TOKEN" || { echo "DEPLOY_TOKEN is empty" >&2; exit 1; }
+          echo "deploying"

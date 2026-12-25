@@ -1,0 +1,10 @@
+{
+  "action": "opened",
+  "number": 1,
+  "pull_request": {
+    "number": 1,
+    "draft": false,
+    "head": {"ref": "agent/feature", "sha": "0000000000000000000000000000000000000001"},
+    "base": {"ref": "develop", "sha": "0000000000000000000000000000000000000002"}
+  }
+}

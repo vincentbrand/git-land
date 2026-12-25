@@ -1,0 +1,26 @@
+{
+  "scenario": "git-in-detached-worktree",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:git": {
+      "verdict": "unknown",
+      "reason": "act-limitation",
+      "decided_by": "output",
+      "note": "false red unless demoted: 'fatal: not a git repository' because .git of a linked worktree points to a host path",
+      "failed_step": "Use git"
+    }
+  }
+}

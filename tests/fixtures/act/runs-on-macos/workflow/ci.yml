@@ -1,0 +1,7 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - run: echo "on mac"

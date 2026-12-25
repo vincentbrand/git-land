@@ -1,0 +1,14 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [18, 20, 22]
+    steps:
+      - name: Run tests
+        run: |
+          sleep $(( ${{ matrix.version }} - 17 ))
+          test "${{ matrix.version }}" != "18"

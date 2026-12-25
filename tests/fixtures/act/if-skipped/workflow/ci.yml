@@ -1,0 +1,31 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  always-false:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "never"
+  push-only:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "only on push"
+  not-draft:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "GitHub runs this for a non-draft PR"
+  base-develop:
+    if: github.base_ref == 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "GitHub runs this for PRs into develop"
+  runs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skipped step
+        if: false
+        run: echo "never"
+      - name: Real step
+        run: echo "runs"

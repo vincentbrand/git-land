@@ -6,7 +6,7 @@
 
 - `git push --no-verify` skips every pre-push hook. Coding agents use that flag.
 - The hook is a file in the local repository. Whoever can push can also delete or edit it, set `core.hooksPath` to an empty directory, or push from a fresh clone that has no hook.
-- The records the hook trusts live in the same repository (`<git-common-dir>/land/state.db`). Whoever can write there can record a handoff.
+- The records the hook trusts live in the same repository (`<git-common-dir>/land/state.db`). Whoever can write there can record a handoff. Whoever deletes that file turns the hook off: without it the repository counts as not using git land.
 
 So the hook stops honest mistakes, quickly and with a clear message. It does not stop anything that wants to get past it. For that, pick one of the two locks below, or both. Keep the hook in either case.
 
@@ -34,15 +34,45 @@ git config --add land.allowRemote backup
 
 One bad ref blocks the whole push. Any error while judging (unreadable state, broken config, git-land not found) blocks the push as well.
 
-### An existing pre-push hook
+A push that sends nothing (git calls the hook without any ref line) passes.
 
-`git land init` never overwrites, renames or edits a pre-push hook it did not write (husky, lefthook, a team script). It stops with an error and the gate is not active. Add this line to the existing hook, before anything else that reads the hook's input, and run `git land init` again:
+The gate only reads. It never creates or migrates state. If the state is older than the installed git-land, the push is blocked until any ordinary command has migrated it: run `git land init`.
+
+### Where the hook is installed
+
+`git land init` prints the file it wrote. Which file that is depends on `core.hooksPath`:
+
+| Hooks directory | What init does |
+|---|---|
+| `<git-common-dir>/hooks` (the default), or a `core.hooksPath` inside the git directory | Installs. One hook covers every worktree. |
+| A relative `core.hooksPath` inside the worktree (`.githooks`, `.husky`) | Installs, for that worktree only. Run init in each worktree, or commit the directory. Doctor warns. |
+| A `core.hooksPath` outside the repository (global, or shared between repositories) | Refuses and writes nothing. The gate is not active. |
+
+For the last case there are two ways out. Give the repository its own hooks directory with `git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"` and run init again. Or add this line to the shared hook yourself, before anything else in it reads the hook's input:
 
 ```sh
 git-land hook pre-push "$@" || exit 1
 ```
 
-`git land doctor` shows whether the gate is installed, outdated, chained or missing. With a relative `core.hooksPath` (for example `.husky`) the hook covers one worktree only; doctor warns about that.
+It then runs for every repository that uses that directory. It does nothing in a repository without git land state (`<git-common-dir>/land/state.db`), and it writes nothing there. git land cannot verify a hook it did not write, so doctor keeps warning and `git land go` refuses to hand off as long as the gate is only called this way.
+
+### What counts as installed
+
+One thing: the `pre-push` file is byte for byte the script this git-land binary writes, and it is executable. A hook that mentions the gate command does not count, whatever it does with it. A script without the executable bit does not count either, because git skips it; init repairs it.
+
+### An existing pre-push hook
+
+`git land init` never overwrites or edits a pre-push hook it did not write (a team script, a hook manager's shim). It renames it to `pre-push.local` in the same directory and installs its own script, and says so. On every push the script runs the gate first. If the gate allows the push, it runs `pre-push.local` with the same arguments and the same input, and the push proceeds only if that exits 0. The input is read once and handed to both, so neither starves the other.
+
+If `pre-push.local` already exists, init changes nothing and stops with an error: merge the two hooks into `pre-push.local`, remove `pre-push`, run init again.
+
+A hook manager that rewrites `pre-push` later (husky, lefthook on install) removes the gate. Doctor reports that, and `git land init` puts it back.
+
+### Removing the hook
+
+Delete `pre-push` from the hooks directory. If there is a `pre-push.local`, rename it back to `pre-push`. Nothing else was changed.
+
+`git land doctor` shows whether the gate is installed, outdated, not executable, missing or replaced by another hook.
 
 ## Lock 1: agents have no push credentials
 

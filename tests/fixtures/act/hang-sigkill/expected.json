@@ -1,0 +1,29 @@
+{
+  "scenario": "hang-sigkill",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": true,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": "timeout",
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:hang": {
+      "verdict": "unknown",
+      "reason": "timeout",
+      "decided_by": "run",
+      "from_output": {
+        "verdict": "unknown",
+        "reason": "no-result"
+      }
+    }
+  },
+  "note": "container is left running after SIGKILL"
+}

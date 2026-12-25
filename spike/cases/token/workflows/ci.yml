@@ -1,0 +1,14 @@
+name: TokenSpike
+on: [pull_request]
+jobs:
+  token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fingerprint token
+        env:
+          GH: ${{ secrets.GITHUB_TOKEN }}
+          GT: ${{ github.token }}
+        run: |
+          echo "secrets.GITHUB_TOKEN len=${#GH} fp=$(printf %s "$GH" | sha256sum | cut -c1-12)"
+          echo "github.token len=${#GT} fp=$(printf %s "$GT" | sha256sum | cut -c1-12)"
+          echo "env GITHUB_TOKEN len=${#GITHUB_TOKEN}"

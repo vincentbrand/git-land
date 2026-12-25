@@ -1,0 +1,40 @@
+{
+  "scenario": "oidc",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:oidc-silent": {
+      "verdict": "unknown",
+      "reason": "oidc",
+      "decided_by": "preflight",
+      "note": "FALSE GREEN without preflight: ACTIONS_ID_TOKEN_REQUEST_URL is empty and nothing fails",
+      "from_output": {
+        "verdict": "green",
+        "reason": "passed"
+      }
+    },
+    "ci.yml:oidc-required": {
+      "verdict": "unknown",
+      "reason": "oidc",
+      "decided_by": "preflight",
+      "note": "false red without preflight",
+      "from_output": {
+        "verdict": "red",
+        "reason": "step-failed",
+        "failed_step": "Request OIDC token"
+      }
+    }
+  }
+}

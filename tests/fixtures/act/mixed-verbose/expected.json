@@ -1,0 +1,70 @@
+{
+  "scenario": "mixed-verbose",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "red",
+  "jobs": {
+    "ci.yml:lint": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    },
+    "ci.yml:test": {
+      "verdict": "red",
+      "reason": "step-failed",
+      "decided_by": "output",
+      "failed_step": "Run tests",
+      "note": "job name is 'Unit tests'; match on jobID"
+    },
+    "ci.yml:mac": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "output"
+    },
+    "ci.yml:deploy": {
+      "verdict": "unknown",
+      "reason": "missing-secret",
+      "decided_by": "preflight",
+      "note": "secrets.DEPLOY_TOKEN is not provided; the output looks like an ordinary test failure",
+      "from_output": {
+        "verdict": "red",
+        "reason": "step-failed",
+        "failed_step": "Use token"
+      }
+    },
+    "ci.yml:skipped": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output",
+      "note": "act prints nothing at all for this job"
+    },
+    "ci.yml:after-test": {
+      "verdict": "unknown",
+      "reason": "upstream-not-green",
+      "decided_by": "output",
+      "note": "needs test, which failed; act prints nothing"
+    },
+    "ci.yml:after-lint": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    },
+    "ci.yml:docs": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  },
+  "note": "-v adds debug lines; skipped jobs get a line with \"jobResult\": \"skipped\" and msg \"Skipping job '<id>' due to '<expr>'\""
+}

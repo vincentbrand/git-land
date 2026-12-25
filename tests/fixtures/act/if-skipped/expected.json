@@ -1,0 +1,47 @@
+{
+  "scenario": "if-skipped",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:always-false": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output"
+    },
+    "ci.yml:push-only": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output"
+    },
+    "ci.yml:not-draft": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    },
+    "ci.yml:base-develop": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output",
+      "note": "runs because the event payload sets base.ref=develop"
+    },
+    "ci.yml:runs": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output",
+      "note": "its first step has if: false; skipped steps leave no trace"
+    }
+  },
+  "note": "Jobs skipped by `if:` produce no output at all."
+}

@@ -1,0 +1,11 @@
+name: CollideSpike land-A
+on: [pull_request]
+jobs:
+  slow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Work
+        run: |
+          echo "start $(cat tracked.txt)"
+          sleep 6
+          echo "end $(cat tracked.txt)"

@@ -1,0 +1,15 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  step-timeout:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Slow step
+        timeout-minutes: 1
+        run: sleep 100
+  job-timeout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Slow step
+        run: sleep 80

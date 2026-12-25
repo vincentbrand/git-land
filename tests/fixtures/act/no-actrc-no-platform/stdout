@@ -1,0 +1,10 @@
+7[?25l8[0G[2K[0;1;92m? [0m[0;1;99mPlease choose the default image you want to use with act:
+  - Large size image: ca. 17GB download + 53.1GB storage, you will need 75GB of free disk space, snapshots of GitHub Hosted Runners without snap and pulled docker images
+  - Medium size image: ~500MB, includes only necessary tools to bootstrap actions and aims to be compatible with most actions
+  - Micro size image: <200MB, contains only NodeJS required to bootstrap actions, doesn't work with all actions
+
+Default image and other options can be changed manually in /HOME/Library/Application Support/act/actrc (please refer to https://nektosact.com/usage/index.html?highlight=configur#configuration-file for additional information about file structure)[0m  [0;36m[Use arrows to move, type to filter, ? for more help][0m
+[0;39m  Large[0m
+[0;1;36m> Medium[0m
+[0;39m  Micro[0m
+7[1A[0G[1A[0G8[?25h

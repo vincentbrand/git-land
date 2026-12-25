@@ -1,0 +1,25 @@
+{
+  "scenario": "context-no-event",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": false
+  },
+  "run_reason": null,
+  "overall": "green",
+  "jobs": {
+    "ci.yml:ctx": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  },
+  "note": "github.ref is 'refs/pull/%!f(<nil>)/merge', base_ref empty"
+}

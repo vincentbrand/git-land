@@ -1,0 +1,1 @@
+{"dryrun":false,"job":"Spike CI/mac ","jobID":"mac","level":"info","matrix":{},"msg":"🚧  Skipping unsupported platform -- Try running with `-P macos-latest=...`","time":"2026-12-24T13:25:07+01:00"}

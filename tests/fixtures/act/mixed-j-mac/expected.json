@@ -1,0 +1,24 @@
+{
+  "scenario": "mixed-j-mac",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "mac",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:mac": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "output"
+    }
+  }
+}

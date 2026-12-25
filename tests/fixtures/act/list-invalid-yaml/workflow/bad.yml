@@ -1,0 +1,8 @@
+name: Bad
+on: [pull_request]
+jobs:
+  bad:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "ok"
+     - broken

@@ -1,0 +1,30 @@
+{
+  "scenario": "mixed-j-deploy",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "deploy",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:deploy": {
+      "verdict": "unknown",
+      "reason": "missing-secret",
+      "decided_by": "preflight",
+      "note": "secrets.DEPLOY_TOKEN is not provided; the output looks like an ordinary test failure",
+      "from_output": {
+        "verdict": "red",
+        "reason": "step-failed",
+        "failed_step": "Use token"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - run: echo "on mac"
+  after-mac:
+    runs-on: ubuntu-latest
+    needs: mac
+    steps:
+      - run: echo "GitHub runs this only after mac succeeded"
+  cond:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "never"
+  after-cond:
+    runs-on: ubuntu-latest
+    needs: cond
+    steps:
+      - run: echo "GitHub skips this because cond was skipped"

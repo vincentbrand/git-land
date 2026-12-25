@@ -1,0 +1,33 @@
+{
+  "scenario": "mixed-j-after-test",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "after-test",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "red",
+  "jobs": {
+    "ci.yml:test": {
+      "verdict": "red",
+      "reason": "step-failed",
+      "decided_by": "output",
+      "failed_step": "Run tests",
+      "note": "job name is 'Unit tests'; match on jobID"
+    },
+    "ci.yml:after-test": {
+      "verdict": "unknown",
+      "reason": "upstream-not-green",
+      "decided_by": "output",
+      "note": "needs test, which failed; act prints nothing"
+    }
+  },
+  "note": "-j runs the needed job too; only `test` appears in the output"
+}

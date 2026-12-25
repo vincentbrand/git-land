@@ -1,0 +1,38 @@
+{
+  "scenario": "same-workflow-name-two-files",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "one.yml:build": {
+      "verdict": "unknown",
+      "reason": "ambiguous-job",
+      "decided_by": "preflight",
+      "from_output": {
+        "verdict": "unknown",
+        "reason": "ambiguous-job"
+      }
+    },
+    "two.yml:build": {
+      "verdict": "unknown",
+      "reason": "ambiguous-job",
+      "decided_by": "preflight",
+      "from_output": {
+        "verdict": "unknown",
+        "reason": "ambiguous-job"
+      }
+    }
+  },
+  "note": "Two files, same workflow name and job id: identical `job` and `jobID`, and the two jobs fight over one container name."
+}

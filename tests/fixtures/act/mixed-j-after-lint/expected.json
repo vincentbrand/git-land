@@ -1,0 +1,29 @@
+{
+  "scenario": "mixed-j-after-lint",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "after-lint",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "green",
+  "jobs": {
+    "ci.yml:lint": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    },
+    "ci.yml:after-lint": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "scenario": "runs-on-macos",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:mac": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "output"
+    }
+  },
+  "note": "exit 0 and a single info line. No jobResult."
+}

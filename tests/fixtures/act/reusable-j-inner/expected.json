@@ -1,0 +1,30 @@
+{
+  "scenario": "reusable-j-inner",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "inner",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "reusable.yml:inner": {
+      "verdict": "unknown",
+      "reason": "not-expected-for-event",
+      "decided_by": "preflight",
+      "note": "-j reaches into the workflow_call-only file",
+      "from_output": {
+        "verdict": "red",
+        "reason": "step-failed",
+        "failed_step": "Inner tests"
+      }
+    }
+  }
+}

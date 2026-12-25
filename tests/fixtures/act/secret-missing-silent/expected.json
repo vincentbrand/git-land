@@ -1,0 +1,30 @@
+{
+  "scenario": "secret-missing-silent",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:notify": {
+      "verdict": "unknown",
+      "reason": "missing-secret",
+      "decided_by": "preflight",
+      "note": "FALSE GREEN without preflight: secrets.DEPLOY_TOKEN and vars.DEPLOY_REGION are empty strings and the job passes",
+      "from_output": {
+        "verdict": "green",
+        "reason": "passed"
+      }
+    }
+  },
+  "note": "exit 0, jobResult success. The step that depends on the secret is silently skipped."
+}

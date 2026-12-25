@@ -1,0 +1,41 @@
+{
+  "scenario": "needs-skipped",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:mac": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "output"
+    },
+    "ci.yml:after-mac": {
+      "verdict": "unknown",
+      "reason": "upstream-not-green",
+      "decided_by": "output",
+      "note": "act does not run a job whose needed job was skipped for its runner"
+    },
+    "ci.yml:cond": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output"
+    },
+    "ci.yml:after-cond": {
+      "verdict": "unknown",
+      "reason": "upstream-not-green",
+      "decided_by": "output"
+    }
+  },
+  "note": "exit 0, four jobs, one output line"
+}
