@@ -281,7 +281,7 @@ fn install_and_uninstall_launchd_into_a_temp_dir() {
     let expected = ServiceSpec::new(
         &repo.common_dir(),
         repo.path(),
-        &repo.state_dir().join("logs"),
+        &repo.root().join("home/Library/Logs/git-land").join(&hash),
         &bin(),
         &format!(
             "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -303,8 +303,10 @@ fn install_and_uninstall_launchd_into_a_temp_dir() {
         )),
         "{plist}"
     );
-    // The log directory exists: launchd does not create it.
-    assert!(repo.state_dir().join("logs").is_dir());
+    // The directory for its output exists (launchd does not create it),
+    // and is not in the repository, which may lie in a protected folder.
+    assert!(expected.stdout.parent().unwrap().is_dir());
+    assert!(!expected.stdout.starts_with(repo.path()));
 
     // It says what to type, and did not load anything.
     assert!(
@@ -426,4 +428,84 @@ fn install_refuses_nonsense() {
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn a_service_from_before_the_repository_was_moved_is_found_again() {
+    let setup = Install::new();
+    let repo = &setup.repo;
+    let run = setup.land(repo.path(), "launchd", &["run", "--install"]);
+    run.assert_success();
+    let old = setup.files();
+    assert_eq!(old.len(), 1);
+
+    let moved = repo.root().join("moved repo");
+    std::fs::rename(repo.path(), &moved).unwrap();
+    // Uninstalling removes the old one...
+    let removed = setup.land(&moved, "launchd", &["run", "--uninstall"]);
+    removed.assert_success();
+    assert!(removed.stdout.contains("(removed)"), "{}", removed.stdout);
+    assert!(removed.stdout.contains(&old[0]), "{}", removed.stdout);
+    assert!(setup.files().is_empty(), "{:?}", setup.files());
+
+    // ...and so does installing in the new place.
+    std::fs::rename(&moved, repo.path()).unwrap();
+    setup
+        .land(repo.path(), "launchd", &["run", "--install"])
+        .assert_success();
+    std::fs::rename(repo.path(), &moved).unwrap();
+    setup
+        .land(&moved, "launchd", &["run", "--install"])
+        .assert_success();
+    let files = setup.files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_ne!(files, old);
+}
+
+#[test]
+fn install_warns_about_protected_folders_and_variables_the_service_does_not_get() {
+    let setup = Install::new();
+    let repo = &setup.repo;
+    let install = |home: &Path, token: &str| {
+        let output = repo
+            .land_command(repo.path())
+            .args(["run", "--install"])
+            .env("GIT_LAND_SERVICE_DIR", &setup.dir)
+            .env("GIT_LAND_SERVICE_KIND", "launchd")
+            .env("GIT_LAND_SERVICE_NO_LOAD", "1")
+            .env("HOME", home)
+            .env("GH_TOKEN", token)
+            .env_remove("GITHUB_TOKEN")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let quiet = install(&repo.root().join("home"), "");
+    assert!(!quiet.contains("GH_TOKEN"), "{quiet}");
+    assert!(!quiet.contains("macOS protects"), "{quiet}");
+
+    // The repository is `<home>/Documents/...`.
+    let docs = repo.root().join("Documents");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::rename(repo.path(), docs.join("app")).unwrap();
+    let output = repo
+        .land_command(&docs.join("app"))
+        .args(["run", "--install"])
+        .env("GIT_LAND_SERVICE_DIR", &setup.dir)
+        .env("GIT_LAND_SERVICE_KIND", "launchd")
+        .env("GIT_LAND_SERVICE_NO_LOAD", "1")
+        .env("HOME", repo.root())
+        .env("GH_TOKEN", "secret-value")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("warning: macOS protects"), "{text}");
+    assert!(text.contains("GH_TOKEN"), "{text}");
+    // Named, never copied.
+    assert!(!text.contains("secret-value"), "{text}");
+    for file in setup.files() {
+        let plist = std::fs::read_to_string(setup.dir.join(file)).unwrap();
+        assert!(!plist.contains("secret-value"));
+    }
 }
