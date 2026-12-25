@@ -524,6 +524,34 @@ impl Checked {
     }
 }
 
+/// Does this run show that the failure of `red` is not there? Yes when
+/// every job that was red in `red` is green in it, nothing is red, and
+/// whatever else is unknown is about the job itself. That is all a bisect
+/// asks: a job nobody can judge here (`act.not_local`, a macOS runner) is
+/// unknown with and without the culprit, and must not hide who it is.
+/// It is no green that could be sent.
+fn without_the_failure(checked: &Checked, red: &Checked) -> bool {
+    let (Some(now), Some(red)) = (&checked.result, &red.result) else {
+        return false;
+    };
+    let mut failed = red
+        .jobs
+        .iter()
+        .filter(|job| job.status() == JobStatus::Red)
+        .peekable();
+    failed.peek().is_some()
+        && failed.all(|failed| {
+            now.jobs
+                .iter()
+                .any(|job| job.job_id == failed.job_id && job.status() == JobStatus::Green)
+        })
+        && now.jobs.iter().all(|job| match job.status() {
+            JobStatus::Red => false,
+            JobStatus::Unknown => triggers::tolerable_reason(job.reason_code()),
+            JobStatus::Green | JobStatus::Skipped => true,
+        })
+}
+
 /// The verdict of a run on the merge of `members`, as it counts for the
 /// batch, and the jobs that are tolerated as "not verified locally".
 ///
@@ -828,6 +856,7 @@ impl Run<'_> {
                     hi = mid;
                     red = checked;
                 }
+                Verdict::Unknown if without_the_failure(&checked, &red) => lo = mid,
                 Verdict::Unknown => {
                     return Ok(Bisected::Unknown(format!(
                         "a bisect run on {} could not be judged: {}",
@@ -844,6 +873,7 @@ impl Run<'_> {
             match target.verdict {
                 Verdict::Green => {}
                 Verdict::Red => return Ok(Bisected::TargetRed(target.why())),
+                Verdict::Unknown if without_the_failure(&target, &red) => {}
                 Verdict::Unknown => {
                     return Ok(Bisected::Unknown(format!(
                         "{} alone could not be judged: {}",

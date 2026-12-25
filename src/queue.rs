@@ -1375,7 +1375,11 @@ fn apply_result(entry: &mut Entry, result: &CheckResult) {
 /// first red job. Unknown: the first unknown job. Green: nothing.
 fn summarize(result: &CheckResult) -> (Option<String>, Option<String>, Option<String>) {
     let of = |verdict: Verdict| {
-        let mut jobs = result.jobs.iter().filter(move |job| job.verdict == verdict);
+        // A job its own condition switched off is no unknown for people.
+        let mut jobs = result
+            .jobs
+            .iter()
+            .filter(move |job| job.verdict == verdict && !job.is_skipped());
         let first = jobs.next();
         (first, jobs.count())
     };

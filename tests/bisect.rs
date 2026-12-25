@@ -11,7 +11,9 @@ mod common;
 
 use std::collections::HashSet;
 
-use batch_support::{member, with_outcome, Answer, Rig, Script, Seen, T0, TRIGGERS_OFF};
+use batch_support::{
+    job, mac_unknown_jobs, member, with_outcome, Answer, Rig, Script, Seen, T0, TRIGGERS_OFF,
+};
 use git_land::batch::{self, BatchState, MemberOutcome, Outcome};
 use git_land::engine::Verdict;
 use git_land::queue::State;
@@ -730,4 +732,66 @@ fn without_a_batch_a_conflict_between_pooled_branches_blames_nobody() {
     let done = rig.go(T0 + 100, &Script::new(|_| Answer::Unknown));
     assert!(!done.is_ready());
     assert_eq!(rig.pool(), agent(&["a", "b"]));
+}
+
+/// A job nobody can judge here is unknown in every run, the one on the
+/// target included. That says nothing about the job that failed.
+#[test]
+fn a_job_that_is_always_unknown_does_not_hide_the_culprit() {
+    let config =
+        "[batch]\nmax_commits = 0\nmax_lines = 0\nmax_age_hours = 0\nunknown_joins_batch = true\n";
+    let rig = Rig::new(config);
+    for (at, name) in ["a", "bad", "c"].iter().enumerate() {
+        let branch = format!("agent/{name}");
+        rig.branch(&branch, &format!("{name}.txt"));
+        rig.checked(&branch, T0 + at as i64, mac_unknown_jobs());
+    }
+    let script = Script::new(|seen| {
+        let mut jobs = mac_unknown_jobs();
+        if seen.has("bad.txt") {
+            jobs[1] = job("test", Verdict::Red, Some("step-failed: no"));
+        }
+        Answer::Jobs(jobs)
+    });
+    let assembly = rig.go(T0 + 100, &script);
+    assert!(assembly.is_ready(), "{:?}", assembly.batch);
+    assert_eq!(
+        with_outcome(&assembly.members, MemberOutcome::Included),
+        agent(&["a", "c"])
+    );
+    assert_eq!(rig.state("agent/bad"), State::Red);
+}
+
+/// It does count when it is the failing job that cannot be judged on the
+/// target, or when the machine is the reason.
+#[test]
+fn an_unknown_that_could_be_the_failure_still_blames_nobody() {
+    for on_target in [
+        job(
+            "test",
+            Verdict::Unknown,
+            Some("missing-secret: secrets.X is not there"),
+        ),
+        job(
+            "other",
+            Verdict::Unknown,
+            Some("infra-docker-unavailable: gone"),
+        ),
+    ] {
+        let rig = Rig::new(TRIGGERS_OFF);
+        pool(&rig, &["bad"]);
+        let script = Script::new(move |seen| {
+            if seen.has("bad.txt") {
+                Answer::Jobs(vec![
+                    job("lint", Verdict::Green, None),
+                    job("test", Verdict::Red, Some("step-failed: no")),
+                ])
+            } else {
+                Answer::Jobs(vec![job("lint", Verdict::Green, None), on_target.clone()])
+            }
+        });
+        let assembly = rig.go(T0 + 100, &script);
+        assert!(!assembly.is_ready());
+        assert_eq!(rig.state("agent/bad"), State::Green, "still in the pool");
+    }
 }
