@@ -280,3 +280,56 @@ fn a_github_red_batch_is_held_and_the_runner_does_not_send_it_again() {
     assert!(log.contains(" handoff-note "), "{log}");
     assert!(rig.log_events("error").len() <= before + 2, "{log}");
 }
+
+/// With `auto_merge` one batch is on GitHub at a time. The runner keeps
+/// batching what arrives, says what it waits for, and goes on by itself
+/// once GitHub has decided.
+#[test]
+fn a_batch_behind_an_undecided_one_waits_loudly_and_then_lands_by_itself() {
+    let rig = Rig::new(&Settings::default());
+    rig.gh_script(json!({"rules": [{"head": "*", "checks": [{"test": "IN_PROGRESS"}]}]}));
+    rig.branch("agent/a", None);
+    let mut runner = rig.spawn();
+    rig.wait_for("the first PR", || rig.prs().len() == 1);
+    rig.branch("agent/b", None);
+    rig.wait_for("the log to say what the second batch waits for", || {
+        rig.log().contains("waiting for batch 1 (https://")
+    });
+    assert_eq!(rig.prs().len(), 1, "{}", rig.dump());
+
+    rig.gh_script(json!({"rules": [{"head": "*", "checks": [{"test": "SUCCESS"}]}]}));
+    rig.wait_for("both branches to land", || {
+        landed(&rig, &["agent/a", "agent/b"])
+    });
+    let (code, _) = runner.terminate();
+    assert_eq!(code, 0, "{}", runner.stderr());
+    rig.assert_landed(&["agent/a", "agent/b"]);
+    // Every merged batch was tested on the target it was merged into.
+    let landed: Vec<_> = rig
+        .batches()
+        .into_iter()
+        .filter(|batch| batch.state == BatchState::Landed)
+        .collect();
+    assert_eq!(landed.len(), 2, "{}", rig.dump());
+    for batch in landed {
+        let merge = rig.repo.git_in(
+            &rig.origin,
+            &[
+                "log",
+                "--merges",
+                "--first-parent",
+                "--format=%P",
+                "develop",
+            ],
+        );
+        let tested = format!(
+            "{} {}",
+            batch.base_commit.unwrap(),
+            batch.head_commit.unwrap()
+        );
+        assert!(
+            merge.lines().any(|parents| parents == tested),
+            "{tested} in\n{merge}"
+        );
+    }
+}

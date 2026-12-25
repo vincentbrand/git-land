@@ -13,12 +13,20 @@
 //! - Every operation can be repeated after a crash: a branch that is
 //!   already on the remote is not pushed again, and [`GitHub::ensure_pr`]
 //!   never opens a second PR for the same head.
+//! - Every `gh` call about the repository names it (`--repo`, from the push
+//!   URL of `target.remote`), and `GH_REPO` is not passed on. Left to
+//!   itself `gh` prefers a remote called `upstream`, and a PR number means
+//!   another PR there. Only when the URL names no repository on a host (a
+//!   path on disk) is the choice left to `gh`.
+//! - A PR from a fork is never taken for one of ours, whatever its head
+//!   branch is called.
 //! - `gh` failures are errors with gh's own first line of stderr.
 
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 
@@ -117,6 +125,8 @@ pub struct PullRequest {
     pub head_sha: Option<String>,
     /// Base branch name.
     pub base: String,
+    /// True when the head branch is in another repository (a fork).
+    pub cross_repository: bool,
     /// The merge commit, once merged.
     pub merge_commit: Option<String>,
 }
@@ -274,15 +284,17 @@ impl Checks {
     /// 4. at least one success → `Success`
     /// 5. otherwise (all skipped) → `NothingRan`
     pub fn rollup(&self) -> Rollup {
-        self.rollup_expecting::<&str>(&[])
+        self.rollup_expecting(&[])
     }
 
-    /// Like [`Checks::rollup`], but a check named in `expected` that
-    /// GitHub has not reported yet keeps the answer at `Pending` (between
-    /// rules 3 and 4). Use it with the job names of the local run to close
-    /// the window in which one workflow has finished and another has not
-    /// registered its checks yet.
-    pub fn rollup_expecting<S: AsRef<str>>(&self, expected: &[S]) -> Rollup {
+    /// Like [`Checks::rollup`], but a job in `expected` that has no check
+    /// yet keeps the answer at `Pending` (between rules 3 and 4), and so
+    /// does one whose checks were all skipped although the job was not
+    /// skipped locally (after rule 5). Use it with the jobs of the local
+    /// run: it closes the window in which one workflow has finished and
+    /// another has not registered its checks yet, and a job nobody judged
+    /// never counts as passed.
+    pub fn rollup_expecting(&self, expected: &[ExpectedCheck]) -> Rollup {
         if self.runs.is_empty() {
             return Rollup::Pending;
         }
@@ -293,29 +305,50 @@ impl Checks {
         if has(CheckStatus::Pending) {
             return Rollup::Pending;
         }
-        if !self.missing(expected).is_empty() {
+        let reported = |job: &ExpectedCheck| self.runs.iter().any(|run| job.is_met_by(run));
+        if !expected.iter().all(reported) {
             return Rollup::Pending;
         }
-        if has(CheckStatus::Success) {
+        if !has(CheckStatus::Success) {
+            return Rollup::NothingRan;
+        }
+        if self.missing(expected).is_empty() {
             Rollup::Success
         } else {
-            Rollup::NothingRan
+            Rollup::Pending
         }
     }
 
-    /// The names in `expected` that no reported check stands for (see
-    /// [`check_stands_for`]).
-    pub fn missing<S: AsRef<str>>(&self, expected: &[S]) -> Vec<String> {
+    /// The jobs in `expected` that GitHub has not judged, as text: those
+    /// no reported check stands for, and those that were only skipped
+    /// (marked so) although they were not skipped locally. A job is called
+    /// by its own name, or with its workflow when another expected job has
+    /// the same name.
+    pub fn missing(&self, expected: &[ExpectedCheck]) -> Vec<String> {
+        let label = |job: &ExpectedCheck| {
+            let shared = expected
+                .iter()
+                .filter(|other| other.job() == job.job())
+                .count()
+                > 1;
+            if shared {
+                job.name.clone()
+            } else {
+                job.job().to_string()
+            }
+        };
         expected
             .iter()
-            .map(|name| name.as_ref())
-            .filter(|name| {
-                !self
-                    .runs
-                    .iter()
-                    .any(|run| check_stands_for(&run.name, name))
+            .filter_map(|job| {
+                let mut met = self.runs.iter().filter(|run| job.is_met_by(run)).peekable();
+                if met.peek().is_none() {
+                    Some(label(job))
+                } else if !job.may_skip && met.all(|run| run.status == CheckStatus::Skipped) {
+                    Some(format!("{} (skipped on GitHub)", label(job)))
+                } else {
+                    None
+                }
             })
-            .map(str::to_string)
             .collect()
     }
 
@@ -331,6 +364,61 @@ impl Checks {
             .iter()
             .filter(|run| matches!(run.status, CheckStatus::Failure | CheckStatus::Cancelled))
             .collect()
+    }
+}
+
+/// A job of the local run that GitHub must have judged before a PR counts
+/// as green.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedCheck {
+    /// The job as the local run names it: `<workflow> / <job>`, or the job
+    /// alone when the workflow is not known.
+    pub name: String,
+    /// Its own condition skipped it locally: a skip on GitHub is the
+    /// expected answer, not a gap.
+    pub may_skip: bool,
+}
+
+impl ExpectedCheck {
+    pub fn new(name: impl Into<String>) -> ExpectedCheck {
+        ExpectedCheck {
+            name: name.into(),
+            may_skip: false,
+        }
+    }
+
+    /// The name GitHub gives the check: without the workflow, which
+    /// `gh pr checks` reports as a separate field.
+    pub fn job(&self) -> &str {
+        self.name
+            .split_once(" / ")
+            .map_or(self.name.as_str(), |(_, job)| job)
+    }
+
+    /// Does `run` stand for this job? When GitHub names the workflow of
+    /// the check and the local run knows its own, the two have to agree:
+    /// two workflows may both have a job `test`. Without one of the names
+    /// the job's name decides alone ([`check_stands_for`]).
+    pub fn is_met_by(&self, run: &CheckRun) -> bool {
+        let workflow = run.workflow.trim();
+        if workflow.is_empty() || !self.name.contains(" / ") {
+            return check_stands_for(&run.name, self.job());
+        }
+        // A workflow without `name:` is called by its file name locally
+        // and by its path on GitHub.
+        let file = workflow
+            .rsplit_once('/')
+            .map(|(_, file)| file)
+            .filter(|file| file.ends_with(".yml") || file.ends_with(".yaml"));
+        [Some(workflow), file].into_iter().flatten().any(|called| {
+            // Cut at the reported name: a workflow's name may itself
+            // contain " / ".
+            self.name
+                .get(..called.len())
+                .filter(|start| start.eq_ignore_ascii_case(called))
+                .and_then(|_| self.name[called.len()..].strip_prefix(" / "))
+                .is_some_and(|job| check_stands_for(&run.name, job))
+        })
     }
 }
 
@@ -392,7 +480,7 @@ pub struct AuthStatus {
 }
 
 const PR_FIELDS: &str =
-    "number,url,state,title,headRefName,headRefOid,baseRefName,mergeCommit,mergedAt";
+    "number,url,state,title,headRefName,headRefOid,isCrossRepository,baseRefName,mergeCommit,mergedAt";
 const CHECK_FIELDS: &str = "name,state,bucket,workflow,event,link,startedAt,completedAt";
 
 #[derive(Deserialize)]
@@ -406,6 +494,8 @@ struct RawPr {
     head_ref_name: String,
     #[serde(default)]
     head_ref_oid: Option<String>,
+    #[serde(default)]
+    is_cross_repository: bool,
     base_ref_name: String,
     #[serde(default)]
     merge_commit: Option<RawOid>,
@@ -458,6 +548,7 @@ impl RawPr {
             head: self.head_ref_name,
             head_sha: self.head_ref_oid.filter(|sha| !sha.is_empty()),
             base: self.base_ref_name,
+            cross_repository: self.is_cross_repository,
             merge_commit: self
                 .merge_commit
                 .and_then(|commit| commit.oid)
@@ -505,6 +596,77 @@ fn push_failure(stdout: &str, stderr: &str) -> String {
     }
 }
 
+/// Host, path and "is it ssh" of a remote URL that names a repository
+/// `owner/name` on a host; `None` for a path on disk or anything else.
+fn hosted_repository(url: &str) -> Option<(String, String, bool)> {
+    let url = url.trim();
+    let (authority, path, ssh) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            if !matches!(scheme, "https" | "http" | "ssh" | "git" | "git+ssh") {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/')?;
+            (authority, path, scheme.ends_with("ssh"))
+        }
+        None => {
+            // scp style: [user@]host:owner/name
+            let (authority, path) = url.split_once(':')?;
+            if authority.contains('/') {
+                return None;
+            }
+            (authority, path.trim_start_matches('/'), true)
+        }
+    };
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.split_once(':').map_or(host, |(name, _)| name);
+    let path = path.trim_end_matches('/');
+    let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    (plain(host) && plain(owner) && plain(name)).then(|| {
+        (
+            github_host(host),
+            // GitHub never gives an owner or a name a leading `-`, so the
+            // value cannot be read as an option either.
+            format!("{owner}/{name}"),
+            ssh,
+        )
+    })
+}
+
+/// The other names of github.com, as one.
+fn github_host(host: &str) -> String {
+    let host = host.to_ascii_lowercase();
+    match host.as_str() {
+        "ssh.github.com" | "www.github.com" => "github.com".to_string(),
+        _ => host,
+    }
+}
+
+/// The real host behind `host` in the user's ssh configuration
+/// (`Host github-work`), as `gh` resolves it too. No network.
+fn ssh_host(host: &str) -> Option<String> {
+    let output = Command::new("ssh")
+        .args(["-G", host])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("hostname "))
+        .map(|name| github_host(name.trim()))
+        .filter(|name| !name.is_empty())
+}
+
 /// The client. Cheap to build; holds no connection.
 #[derive(Debug, Clone)]
 pub struct GitHub {
@@ -513,6 +675,8 @@ pub struct GitHub {
     remote: String,
     target_branch: String,
     env: Vec<(OsString, OsString)>,
+    /// Host and `owner/name` behind the push URL, asked once.
+    repository: OnceLock<Option<(String, String)>>,
 }
 
 impl GitHub {
@@ -525,6 +689,7 @@ impl GitHub {
             remote: ctx.config.target.remote.clone(),
             target_branch: ctx.config.target.branch.clone(),
             env: Vec::new(),
+            repository: OnceLock::new(),
         }
     }
 
@@ -542,13 +707,46 @@ impl GitHub {
         &self.remote
     }
 
+    /// Host and `owner/name` of the repository this client pushes to,
+    /// from the push URL of the remote. `None` when the URL names none.
+    fn repository(&self) -> Option<&(String, String)> {
+        self.repository
+            .get_or_init(|| {
+                let url = self
+                    .git
+                    .run(["remote", "get-url", "--push", "--", self.remote.as_str()])
+                    .ok()?;
+                let (host, name, ssh) = hosted_repository(url.lines().next()?)?;
+                let host = if ssh && host != "github.com" {
+                    ssh_host(&host).unwrap_or(host)
+                } else {
+                    host
+                };
+                Some((host, name))
+            })
+            .as_ref()
+    }
+
     // ---- gh plumbing -----------------------------------------------------
 
     fn run_gh(&self, args: &[&str], stdin: Option<&str>) -> GhResult<GhOutput> {
         let program = self.gh.display().to_string();
         let mut command = Command::new(&self.gh);
+        command.args(args);
+        // Name the repository (for the login: the host) instead of letting
+        // gh choose one of the remotes.
+        if let Some((host, name)) = self.repository() {
+            match args.first() {
+                Some(&"pr" | &"label") => {
+                    command.args(["--repo", &format!("{host}/{name}")]);
+                }
+                Some(&"auth") => {
+                    command.args(["--hostname", host]);
+                }
+                _ => {}
+            }
+        }
         command
-            .args(args)
             .current_dir(self.git.cwd())
             .stdin(if stdin.is_some() {
                 Stdio::piped()
@@ -563,6 +761,8 @@ impl GitHub {
             "GIT_WORK_TREE",
             "GIT_COMMON_DIR",
             "GIT_INDEX_FILE",
+            // Would override the choice of the repository.
+            "GH_REPO",
         ] {
             command.env_remove(name);
         }
@@ -670,10 +870,10 @@ impl GitHub {
         Ok(output.code == Some(0) && !output.stdout.trim().is_empty())
     }
 
-    /// Make sure label `name` exists in the repository (created, or its
-    /// colour and description updated). `color` is six hex digits.
+    /// Make sure label `name` exists in the repository. An existing label
+    /// keeps its colour and description. `color` is six hex digits.
     pub fn ensure_label(&self, name: &str, color: &str, description: &str) -> GhResult<()> {
-        self.gh(
+        match self.gh(
             "label create",
             &[
                 "label",
@@ -683,11 +883,13 @@ impl GitHub {
                 color,
                 "--description",
                 description,
-                "--force",
             ],
             None,
-        )
-        .map(|_| ())
+        ) {
+            Ok(_) => Ok(()),
+            Err(GhError::Failed { stderr, .. }) if stderr.contains("already exists") => Ok(()),
+            Err(err) => Err(err),
+        }
     }
 
     // ---- push ------------------------------------------------------------
@@ -830,7 +1032,9 @@ impl GitHub {
 
     // ---- pull requests ---------------------------------------------------
 
-    /// PRs whose head branch is `head`, newest first.
+    /// PRs of this repository whose head branch is `head`, newest first.
+    /// PRs from forks are left out: `gh` filters by branch name alone, and
+    /// anybody may call a branch of a fork `land/batch-7`.
     pub fn find_prs(&self, head: &str, filter: PrFilter) -> GhResult<Vec<PullRequest>> {
         let state = match filter {
             PrFilter::Open => "open",
@@ -849,7 +1053,7 @@ impl GitHub {
         for pr in raw {
             let pr = pr.into_pr("pr list")?;
             // gh filters by branch name; make sure of the exact name.
-            if pr.head == head {
+            if pr.head == head && !pr.cross_repository {
                 prs.push(pr);
             }
         }
@@ -905,6 +1109,7 @@ impl GitHub {
                 head: new.head.clone(),
                 head_sha: None,
                 base: new.base.clone(),
+                cross_repository: false,
                 merge_commit: None,
             }),
             // Created, but gh did not print a URL we understand: look it up.
@@ -1115,13 +1320,122 @@ mod tests {
     #[test]
     fn expected_checks_that_are_missing_keep_it_pending() {
         let seen = checks(&[Success, Success]);
-        assert_eq!(seen.rollup_expecting(&["job0", "job1"]), Rollup::Success);
-        assert_eq!(seen.rollup_expecting(&["job0", "deploy"]), Rollup::Pending);
+        let expect = |names: &[&str]| -> Vec<ExpectedCheck> {
+            names.iter().map(|name| ExpectedCheck::new(*name)).collect()
+        };
+        assert_eq!(
+            seen.rollup_expecting(&expect(&["job0", "ci / job1"])),
+            Rollup::Success
+        );
+        assert_eq!(
+            seen.rollup_expecting(&expect(&["job0", "deploy"])),
+            Rollup::Pending
+        );
         // A failure wins over a missing check.
         assert_eq!(
-            checks(&[Failure]).rollup_expecting(&["deploy"]),
+            checks(&[Failure]).rollup_expecting(&expect(&["deploy"])),
             Rollup::Failure
         );
+    }
+
+    #[test]
+    fn a_check_stands_only_for_the_job_of_its_own_workflow() {
+        let reported = |workflow: &str, name: &str| CheckRun {
+            workflow: workflow.to_string(),
+            ..run(name, Success)
+        };
+        for (local, workflow, name, met) in [
+            ("CI / test", "CI", "test", true),
+            ("CI / test", "ci", "test (22)", true),
+            ("CI / test", "Integration", "test", false),
+            ("CI / test", "", "test", true),
+            ("CI / test", "", "CI / test", true),
+            ("test", "Integration", "test", true),
+            // The workflow's name contains the separator.
+            ("CI / Linux / test", "CI / Linux", "test", true),
+            ("CI / Linux / test", "CI", "Linux / test", true),
+            ("CI / Linux / test", "CI", "test", false),
+            // No `name:`: the file here, the path there.
+            ("ci.yml / test", ".github/workflows/ci.yml", "test", true),
+            (
+                "ci.yml / test",
+                ".github/workflows/other.yml",
+                "test",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                ExpectedCheck::new(local).is_met_by(&reported(workflow, name)),
+                met,
+                "{local} by {workflow}: {name}"
+            );
+        }
+        let both = [
+            ExpectedCheck::new("CI / test"),
+            ExpectedCheck::new("E2E / test"),
+        ];
+        let mut seen = Checks {
+            runs: vec![reported("CI", "test")],
+        };
+        assert_eq!(seen.rollup_expecting(&both), Rollup::Pending);
+        assert_eq!(seen.missing(&both), ["E2E / test"]);
+        seen.runs.push(reported("E2E", "test"));
+        assert_eq!(seen.rollup_expecting(&both), Rollup::Success);
+    }
+
+    #[test]
+    fn a_skipped_check_is_no_verdict_on_a_job_that_ran_locally() {
+        let seen = checks(&[Skipped, Success]);
+        let mut job = ExpectedCheck::new("ci / job0");
+        assert_eq!(
+            seen.rollup_expecting(std::slice::from_ref(&job)),
+            Rollup::Pending
+        );
+        assert_eq!(
+            seen.missing(std::slice::from_ref(&job)),
+            ["job0 (skipped on GitHub)"]
+        );
+        job.may_skip = true;
+        assert_eq!(seen.rollup_expecting(&[job]), Rollup::Success);
+        // Nothing ran at all keeps its own answer.
+        assert_eq!(
+            checks(&[Skipped]).rollup_expecting(&[ExpectedCheck::new("job0")]),
+            Rollup::NothingRan
+        );
+    }
+
+    #[test]
+    fn repositories_are_read_from_remote_urls() {
+        let hosted = |url: &str| hosted_repository(url).map(|(host, name, _)| (host, name));
+        for url in [
+            "https://github.com/acme/widgets.git",
+            "https://token@GitHub.com/acme/widgets/",
+            "https://user:token@github.com/acme/widgets",
+            "git@github.com:acme/widgets.git",
+            "ssh://git@ssh.github.com:443/acme/widgets.git",
+        ] {
+            assert_eq!(
+                hosted(url),
+                Some(("github.com".to_string(), "acme/widgets".to_string())),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            hosted_repository("git@github-work:acme/widgets.git"),
+            Some(("github-work".to_string(), "acme/widgets".to_string(), true))
+        );
+        for url in [
+            "/srv/git/acme/widgets.git",
+            "../widgets.git",
+            "file:///srv/acme/widgets.git",
+            "https://github.com/widgets",
+            "https://github.com/acme/widgets/extra",
+            "git@-oProxyCommand=x:acme/widgets",
+            "https://github.com/--web/widgets",
+            "",
+        ] {
+            assert_eq!(hosted_repository(url), None, "{url}");
+        }
     }
 
     #[test]

@@ -7,8 +7,8 @@ mod handoff_support;
 use common::{TestRepo, BASE_TIME};
 use git_land::handoff::body::{self, BatchBranch, BatchPr, CommitLine, JobLine, Trigger};
 use git_land::handoff::{
-    self, CheckStatus, GhError, HandoffStatus, MergeOptions, MergeOutcome, NewPr, PrFilter,
-    PrState, Rollup,
+    self, CheckStatus, ExpectedCheck, GhError, HandoffStatus, MergeOptions, MergeOutcome, NewPr,
+    PrFilter, PrState, Rollup,
 };
 use handoff_support::{context, record_batch, record_regular, remote_refs, remote_sha, Gh};
 use serde_json::json;
@@ -315,8 +315,15 @@ fn checks_roll_up_across_polls_and_are_stored_per_job() {
     let done = client.checks(pr.number).unwrap();
     assert_eq!(done.rollup(), Rollup::Success);
     assert!(done.is_complete());
-    assert_eq!(done.rollup_expecting(&["test", "lint"]), Rollup::Success);
-    assert_eq!(done.rollup_expecting(&["test", "deploy"]), Rollup::Pending);
+    let expect = |names: [&str; 2]| names.map(ExpectedCheck::new);
+    assert_eq!(
+        done.rollup_expecting(&expect(["test", "lint"])),
+        Rollup::Success
+    );
+    assert_eq!(
+        done.rollup_expecting(&expect(["test", "deploy"])),
+        Rollup::Pending
+    );
     let test = done.runs.iter().find(|run| run.name == "test").unwrap();
     assert_eq!(test.workflow, "ci");
     assert_eq!(test.event, "pull_request");

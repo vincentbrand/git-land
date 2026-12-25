@@ -1627,11 +1627,8 @@ fn an_unknown_caused_by_the_machine_is_checked_again_locally_and_then_held() {
 
 /// Two batches in flight that change the same file: the first merges, the
 /// second can never be merged.
-fn two_batches_on_the_same_file(handoff: &'static str) -> Land {
-    let land = Land::new(Opts {
-        handoff,
-        ..Opts::default()
-    });
+fn two_batches_on_the_same_file() -> Land {
+    let land = Land::new(Opts::default());
     land.gh.script(script(
         &land.origin,
         json!({"rules": [{"head": "*", "checks": [{"test": "IN_PROGRESS"}]}]}),
@@ -1653,11 +1650,29 @@ fn two_batches_on_the_same_file(handoff: &'static str) -> Land {
 
 #[test]
 fn a_pr_github_refuses_to_merge_fails_its_batch_with_the_cause_and_a_way_out() {
-    let land = two_batches_on_the_same_file("auto_merge = true");
+    // The conflict comes from somebody else's PR in the instant before the
+    // merge, so the look at the target does not see it yet.
+    let land = two_batches_on_the_same_file();
+    land.configure(Opts {
+        handoff: "auto_merge = true",
+        ..Opts::default()
+    });
+    land.gh.script(script(
+        &land.origin,
+        json!({"rules": [
+            {"head": "land/batch-1", "checks": [{"test": "IN_PROGRESS"}]},
+            {"head": "land/batch-2", "checks": [{"test": "SUCCESS"}], "merge": {
+                "error": "X Pull request standin/repo#2 is not mergeable: the merge commit cannot be cleanly created."
+            }}
+        ]}),
+    ));
     let report = land.step();
-    assert_eq!(report["landed"], json!(["agent/first"]), "{report}");
     assert_eq!(report["failed"][0]["batch_id"], 2, "{report}");
     assert_eq!(names(&report["held"], "branch"), ["agent/second"]);
+    land.gh
+        .run(&["pr", "merge", "1", "--merge"])
+        .assert_success();
+    assert_eq!(land.step()["landed"], json!(["agent/first"]));
 
     let batch = land.batch(2);
     assert_eq!(batch["state"], "github-failed");
@@ -1761,7 +1776,7 @@ fn merge_failures_that_do_not_stop_turn_into_a_failed_batch() {
 fn a_handed_off_batch_nobody_can_merge_is_pulled_back_with_split() {
     // Without auto-merge the tool never tries the merge; the person who
     // sees the conflict on GitHub pulls the batch back.
-    let land = two_batches_on_the_same_file("");
+    let land = two_batches_on_the_same_file();
     land.gh
         .run(&["pr", "merge", "1", "--merge"])
         .assert_success();
@@ -2279,7 +2294,7 @@ fn status_does_not_call_a_pr_green_while_the_step_waits_for_an_expected_check() 
     assert_eq!(names(&report["followed"], "outcome"), ["waiting"]);
     let batch = land.batch(1);
     assert_eq!(
-        batch["github"], "checks running (not reported yet: extra)",
+        batch["github"], "checks running (not judged yet: extra)",
         "{batch}"
     );
     let run = land.land(&["status"]);
