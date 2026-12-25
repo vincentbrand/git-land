@@ -2,7 +2,8 @@
 //!
 //! - `state.db` — queue, verdicts, batches, learning data (SQLite, see [`db`])
 //! - `logs/` — full `act` output per check
-//! - `worktrees/` — scratch worktrees (plan 03)
+//! - `worktrees` — scratch checkouts (plan 03): a link to a directory in the
+//!   user's cache, see [`StateDir::worktrees_dir`]
 //! - `lock` — one writer at a time
 //! - `config.local.toml` — optional machine-local config override
 //!
@@ -27,6 +28,23 @@ pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
+/// The user's cache directory for git-land.
+pub fn cache_dir() -> PathBuf {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    set("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let home = PathBuf::from(set("HOME")?);
+            Some(if cfg!(target_os = "macos") {
+                home.join("Library/Caches")
+            } else {
+                home.join(".cache")
+            })
+        })
+        .unwrap_or_else(std::env::temp_dir)
+        .join("git-land")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateDir {
     root: PathBuf,
@@ -50,8 +68,78 @@ impl StateDir {
         self.root.join("logs")
     }
 
+    /// Where the scratch checkouts are: `<cache>/git-land/worktrees/<id>`,
+    /// which `<state>/worktrees` links to.
+    ///
+    /// Not inside the git directory: jobs run at the path of the checkout,
+    /// and there are tools that treat everything below a `.git` as private
+    /// (Vite's server refuses to read it, so the tests of a Nuxt or
+    /// SvelteKit project fail).
+    ///
+    /// The id belongs to the place of this state directory. A link that
+    /// came along when the repository was copied or moved has another one
+    /// and does not count: the checkouts there are somebody else's.
     pub fn worktrees_dir(&self) -> PathBuf {
-        self.root.join("worktrees")
+        let link = self.root.join("worktrees");
+        match std::fs::read_link(&link) {
+            Ok(target) if target.file_name() == Some(self.place_id().as_ref()) => target,
+            Ok(_) => self.cache_place(),
+            Err(_) => link,
+        }
+    }
+
+    /// A name for the place of this state directory.
+    fn place_id(&self) -> String {
+        let root = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone());
+        let hash = root
+            .as_os_str()
+            .as_encoded_bytes()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
+        format!("{hash:016x}")
+    }
+
+    fn cache_place(&self) -> PathBuf {
+        cache_dir().join("worktrees").join(self.place_id())
+    }
+
+    /// Create the directory of the scratch checkouts and the link to it.
+    /// A real directory of an older version is used until it is empty.
+    fn ensure_worktrees(&self) -> Result<()> {
+        let link = self.root.join("worktrees");
+        let current = self.worktrees_dir();
+        if current != link && std::fs::read_link(&link).is_ok_and(|target| target == current) {
+            return std::fs::create_dir_all(&current)
+                .map_err(|err| Error::path("create", &current, err));
+        }
+        match std::fs::symlink_metadata(&link) {
+            Ok(meta) if meta.is_dir() => {
+                if std::fs::remove_dir(&link).is_err() {
+                    return Ok(());
+                }
+            }
+            Ok(_) => {
+                let _ = std::fs::remove_file(&link);
+            }
+            Err(_) => {}
+        }
+        let place = self.cache_place();
+        std::fs::create_dir_all(&place).map_err(|err| Error::path("create", &place, err))?;
+        // Without links in it: Docker and git report the real path.
+        let place = place
+            .canonicalize()
+            .map_err(|err| Error::path("resolve", &place, err))?;
+        match std::os::unix::fs::symlink(&place, &link) {
+            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
+                Err(Error::path("create", &link, err))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn lock_path(&self) -> PathBuf {
@@ -72,9 +160,10 @@ impl StateDir {
     /// Safe to call any number of times and from several processes at once.
     pub fn ensure(&self) -> Result<()> {
         self.repository_exists()?;
-        for dir in [self.root.clone(), self.logs_dir(), self.worktrees_dir()] {
+        for dir in [self.root.clone(), self.logs_dir()] {
             std::fs::create_dir_all(&dir).map_err(|err| Error::path("create", &dir, err))?;
         }
+        self.ensure_worktrees()?;
         self.open_lock_file().map(|_| ())
     }
 

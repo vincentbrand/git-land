@@ -9,10 +9,10 @@
 //!
 //! # Scratch checkouts
 //!
-//! Scratch checkouts live inside the user's git directory
-//! (`<common dir>/land/worktrees/`). git looks for a repository upwards, so
-//! a command started in a scratch checkout whose `.git` is gone or half
-//! gone would find **the user's repository** and work on that. A runner
+//! git looks for a repository upwards, so a command started in a scratch
+//! checkout whose `.git` is gone or half gone would find whatever
+//! repository is around it (once, when the checkouts were kept inside the
+//! user's git directory: **the user's own**) and work on that. A runner
 //! made with [`Git::scratch`] cannot: it names the repository (`GIT_DIR`,
 //! `GIT_WORK_TREE`), so git searches for nothing and fails when it is not
 //! there, and it sets `GIT_CEILING_DIRECTORIES` for the processes git
@@ -225,7 +225,8 @@ impl Git {
 
     /// A git runner for the scratch checkout at `root` that can never
     /// reach another repository; see the module documentation.
-    pub fn scratch(root: &Path) -> Self {
+    /// `common_dir` is the user's, for the LFS objects that are there.
+    pub fn scratch(root: &Path, common_dir: &Path) -> Self {
         let mut git = Git::new(root)
             .env("GIT_DIR", root.join(".git"))
             .env("GIT_WORK_TREE", root)
@@ -238,17 +239,16 @@ impl Git {
         // The Git LFS objects that are on this machine, whoever fetched
         // them. In the environment and not in the checkout's config: that
         // goes into the job's container, where the path means nothing.
-        if let Some(lfs) = root.ancestors().nth(3).map(|common| common.join("lfs")) {
-            if lfs.is_dir() {
-                let count = std::env::var("GIT_CONFIG_COUNT")
-                    .ok()
-                    .and_then(|text| text.parse::<u32>().ok())
-                    .unwrap_or(0);
-                git = git
-                    .env("GIT_CONFIG_COUNT", (count + 1).to_string())
-                    .env(format!("GIT_CONFIG_KEY_{count}"), "lfs.storage")
-                    .env(format!("GIT_CONFIG_VALUE_{count}"), lfs);
-            }
+        let lfs = common_dir.join("lfs");
+        if lfs.is_dir() {
+            let count = std::env::var("GIT_CONFIG_COUNT")
+                .ok()
+                .and_then(|text| text.parse::<u32>().ok())
+                .unwrap_or(0);
+            git = git
+                .env("GIT_CONFIG_COUNT", (count + 1).to_string())
+                .env(format!("GIT_CONFIG_KEY_{count}"), "lfs.storage")
+                .env(format!("GIT_CONFIG_VALUE_{count}"), lfs);
         }
         git.scratch = true;
         git

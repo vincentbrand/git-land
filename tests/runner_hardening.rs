@@ -78,7 +78,7 @@ fn stopping_the_runner_while_it_creates_a_checkout_leaves_the_users_repository_a
         &shim,
         "git",
         &format!(
-            "case \"$PWD/$*\" in */land/worktrees/w-*refs/*)\n\
+            "case \"$PWD/$*\" in */worktrees/w-*refs/*)\n\
              trap '' TERM\n\
              : > '{reached}'\n\
              n=0; while [ -e .git/HEAD ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done;; esac\n\

@@ -225,6 +225,8 @@ const SCRATCH_USER_EMAIL: &str = "git-land@localhost";
 #[derive(Debug)]
 pub struct Scratch {
     path: PathBuf,
+    /// The git directory of the user's repository.
+    common_dir: PathBuf,
     removed: bool,
     _owner: Arc<Owner>,
 }
@@ -251,6 +253,7 @@ impl Scratch {
         // From here on the directory is cleaned up on every error path.
         let scratch = Scratch {
             path,
+            common_dir: ctx.repo.common_dir.clone(),
             removed: false,
             _owner: owner,
         };
@@ -353,7 +356,7 @@ impl Scratch {
 
     /// git inside the scratch checkout (its own repository).
     pub fn git(&self) -> Git {
-        Git::scratch(&self.path)
+        Git::scratch(&self.path, &self.common_dir)
     }
 
     /// Delete the checkout, with whatever the check left in it.
@@ -373,7 +376,9 @@ impl Drop for Scratch {
 
 /// How often the packs are looked at again when `git gc` replaces them
 /// while they are being linked.
-const PACK_ATTEMPTS: u32 = 5;
+const PACK_ATTEMPTS: u32 = 25;
+/// Between two of them: whoever changes the packs needs time to finish.
+const PACK_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Give the object store `to` every object of the store `from`, and of
 /// the stores that one borrows from (`objects/info/alternates`): hard
@@ -437,9 +442,10 @@ fn link_store(from: &Path, to: &Path) -> Result<()> {
         if link_packs(&from.join("pack"), &packs)? {
             return Ok(());
         }
+        std::thread::sleep(PACK_PAUSE);
     }
     Err(Error::other(format!(
-        "the packs in {} keep changing; is `git gc` running?",
+        "the packs in {} keep changing; is `git gc` or a fetch running?",
         from.display()
     )))
 }

@@ -125,6 +125,13 @@ impl TestRepo {
         self.common_dir().join("land")
     }
 
+    /// Where scratch checkouts are made: what `<state dir>/worktrees` links
+    /// to, once there is such a link.
+    pub fn scratch_root(&self) -> PathBuf {
+        let link = self.state_dir().join("worktrees");
+        link.canonicalize().unwrap_or(link)
+    }
+
     // ---- git -------------------------------------------------------------
 
     /// The environment every spawned process gets: isolated from the

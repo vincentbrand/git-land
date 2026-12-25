@@ -40,7 +40,7 @@ fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
 
     let scratch = Scratch::create(&ctx, &sha).unwrap();
     let path = scratch.path().to_path_buf();
-    assert!(path.starts_with(repo.state_dir().join("worktrees")));
+    assert!(path.starts_with(repo.scratch_root()));
     assert!(path.to_str().unwrap().contains(' '), "path has a space");
 
     // HEAD detached at the commit, clean tree.
@@ -498,7 +498,7 @@ fn checking_a_branch_leaves_its_agent_worktree_exactly_as_it_was() {
     // The committed state was checked, not the working tree: the checker
     // saw the commit in a scratch worktree, never the agent's directory.
     for call in fake.calls() {
-        assert!(call.workdir.starts_with(repo.state_dir().join("worktrees")));
+        assert!(call.workdir.starts_with(repo.scratch_root()));
         assert!(!worktrees.contains(&call.workdir));
     }
     assert!(fake.commits().contains(&committed));
@@ -571,7 +571,7 @@ fn leftovers_of_a_dead_worker_are_cleaned_up_and_its_entries_queued_again() {
     let agent = repo.add_worktree("agent one", "agent/one");
     let ctx = context(&repo);
     let queue = queue(&ctx);
-    let scratch_root = repo.state_dir().join("worktrees");
+    let scratch_root = repo.scratch_root();
     let workers = repo.state_dir().join("workers");
 
     // What a worker killed mid-check leaves behind:
@@ -769,7 +769,7 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
     // checkout (the tool's own repository) anything goes. Everywhere else
     // only reading is allowed.
     let calls = std::fs::read_to_string(&log).unwrap();
-    let scratch_root = repo.state_dir().join("worktrees");
+    let scratch_root = repo.scratch_root();
     let scratch_root = scratch_root.to_str().unwrap();
     let mut checkouts = 0;
     for call in calls.lines() {

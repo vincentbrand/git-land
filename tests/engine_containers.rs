@@ -124,7 +124,7 @@ impl Setup {
             .args(args)
             .env("PATH", path)
             .env("FAKE_DOCKER_DIR", &self.docker)
-            .env("FAKE_SCRATCH_ROOT", self.repo.state_dir().join("worktrees"))
+            .env("FAKE_SCRATCH_ROOT", self.repo.scratch_root())
             .env("ACT_STANDIN_SCENARIO", scenario)
             .env("ACT_STANDIN_LOG", &self.log)
             .env("GIT_LAND_ACT_KILL_GRACE_SECONDS", "3")
@@ -296,7 +296,7 @@ fn a_signal_sweeps_the_containers_too() {
 #[test]
 fn leftovers_of_dead_checks_are_reported_by_doctor_and_removed_by_the_next_check() {
     let setup = Setup::new();
-    let worktrees = setup.repo.state_dir().join("worktrees");
+    let worktrees = setup.repo.scratch_root();
     // A check of this repository whose checkout is gone (the process was
     // killed, the directory cleaned up), with a service container.
     let gone = worktrees.join("w-999999-1-0-0");

@@ -721,7 +721,7 @@ fn real_act_sigint_during_check() {
     // No act-* container of this workflow, no act process in the scratch
     // checkout, no scratch checkout.
     real.assert_no_containers_appear();
-    let worktrees = real.repo.state_dir().join("worktrees");
+    let worktrees = real.repo.scratch_root();
     let left: Vec<_> = std::fs::read_dir(&worktrees)
         .into_iter()
         .flatten()

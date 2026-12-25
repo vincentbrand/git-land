@@ -128,7 +128,7 @@ fn five_green_branches_become_one_ready_batch() {
     // Nothing left the machine, no agent branch moved, no scratch left.
     assert_eq!(rig.origin_refs(), origin_before);
     assert_eq!(rig.agent_refs(), agents_before);
-    let scratch: Vec<_> = std::fs::read_dir(rig.repo.state_dir().join("worktrees"))
+    let scratch: Vec<_> = std::fs::read_dir(rig.repo.scratch_root())
         .unwrap()
         .collect();
     assert!(scratch.is_empty(), "{scratch:?}");
@@ -1169,8 +1169,7 @@ fn no_agent_worktree_or_branch_is_touched() {
     assert_eq!(new, ["refs/heads/land/batch-1"]);
     for seen in script.calls() {
         assert!(
-            seen.workdir
-                .starts_with(rig.repo.state_dir().join("worktrees")),
+            seen.workdir.starts_with(rig.repo.scratch_root()),
             "checks run in a scratch checkout: {}",
             seen.workdir.display()
         );

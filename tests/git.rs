@@ -114,7 +114,7 @@ fn scratch_worktree_lifecycle() {
     let repo = TestRepo::new();
     let sha = repo.branch("agent/one", &[("a.txt", "a\n")]);
     let git = repo.lib_git(repo.path());
-    let scratch = repo.state_dir().join("worktrees").join("check 1");
+    let scratch = repo.scratch_root().join("check 1");
     std::fs::create_dir_all(scratch.parent().unwrap()).unwrap();
 
     git.worktree_add_detached(&scratch, &sha).unwrap();

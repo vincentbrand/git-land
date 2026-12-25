@@ -353,13 +353,12 @@ impl Rig {
 
     /// Names in `<state>/worktrees/`.
     pub fn scratch_dirs(&self) -> Vec<String> {
-        let mut names: Vec<String> =
-            match std::fs::read_dir(self.repo.state_dir().join("worktrees")) {
-                Ok(entries) => entries
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
+        let mut names: Vec<String> = match std::fs::read_dir(self.repo.scratch_root()) {
+            Ok(entries) => entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         names.sort();
         names
     }

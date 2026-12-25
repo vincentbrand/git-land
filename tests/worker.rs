@@ -140,7 +140,7 @@ fn ten_branches_each_end_in_the_expected_state() {
     // queued commit, below the state directory (whose path has a space).
     let calls = fake.calls();
     assert_eq!(calls.len(), 9 + MAX_CHECK_ATTEMPTS as usize);
-    let scratch_root = repo.state_dir().join("worktrees");
+    let scratch_root = repo.scratch_root();
     assert!(scratch_root.to_str().unwrap().contains(' '));
     let mut seen_dirs = std::collections::HashSet::new();
     for call in &calls {
@@ -470,7 +470,7 @@ fn a_commit_that_cannot_be_checked_out_ends_as_unknown() {
     add(&repo, "agent/x");
     // Occupy the state directory's `worktrees` path so no scratch
     // worktree can be created.
-    let worktrees = repo.state_dir().join("worktrees");
+    let worktrees = repo.scratch_root();
     std::fs::remove_dir_all(&worktrees).unwrap();
     std::fs::write(&worktrees, "not a directory").unwrap();
 

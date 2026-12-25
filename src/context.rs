@@ -48,12 +48,12 @@ impl Context {
     }
 
     /// git in another directory. In a scratch checkout (anything below
-    /// `<state-dir>/worktrees/`) it is bound to that checkout and cannot
+    /// [`StateDir::worktrees_dir`]) it is bound to that checkout and cannot
     /// reach the repository around it, see [`Git::scratch`].
     pub fn git_in(&self, dir: &Path) -> Git {
         let scratches = self.state().worktrees_dir();
         match dir.strip_prefix(&scratches).map(|rest| rest.iter().next()) {
-            Ok(Some(name)) => Git::scratch(&scratches.join(name)).at(dir),
+            Ok(Some(name)) => Git::scratch(&scratches.join(name), &self.repo.common_dir).at(dir),
             _ => Git::new(dir),
         }
     }

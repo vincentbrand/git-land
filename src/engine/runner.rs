@@ -179,19 +179,7 @@ impl MachineLock {
         if let Some(path) = std::env::var_os(ENV_MACHINE_LOCK).filter(|v| !v.is_empty()) {
             return PathBuf::from(path);
         }
-        let cache = std::env::var_os("XDG_CACHE_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                let home = PathBuf::from(std::env::var_os("HOME").filter(|v| !v.is_empty())?);
-                Some(if cfg!(target_os = "macos") {
-                    home.join("Library/Caches")
-                } else {
-                    home.join(".cache")
-                })
-            })
-            .unwrap_or_else(std::env::temp_dir);
-        cache.join("git-land").join("act.lock")
+        crate::state::cache_dir().join("act.lock")
     }
 
     /// Wait until no other check on this machine runs `act`, at most

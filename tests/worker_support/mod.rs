@@ -235,7 +235,7 @@ pub fn worktree_paths(repo: &TestRepo) -> Vec<String> {
 
 /// Names in `<state>/worktrees/`, sorted.
 pub fn scratch_dirs(repo: &TestRepo) -> Vec<String> {
-    let mut names: Vec<String> = match std::fs::read_dir(repo.state_dir().join("worktrees")) {
+    let mut names: Vec<String> = match std::fs::read_dir(repo.scratch_root()) {
         Ok(entries) => entries
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect(),
