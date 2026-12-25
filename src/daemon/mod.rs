@@ -238,7 +238,7 @@ mod seam {
     /// for unknown branches, following those open PRs for which
     /// `follow_now` answers true.
     pub fn step(ctx: &Context, follow_now: &dyn Fn(&Handoff) -> bool) -> Result<Step> {
-        let report = crate::handoff::step_paced(ctx, follow_now)?;
+        let report = crate::handoff::step_paced(ctx, follow_now, &super::guarded_check)?;
         let followed = report
             .followed
             .iter()
@@ -250,6 +250,7 @@ mod seam {
             rechecks: report.rechecks,
             drift: report.drift,
             closed_prs: report.closed_prs,
+            rebuilt: report.rebuilt,
             deleted_branches: report.deleted_branches,
             ..StepReport::default()
         };

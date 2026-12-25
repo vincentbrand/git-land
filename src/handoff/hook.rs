@@ -70,8 +70,10 @@ pub const HOOK_NAME: &str = "pre-push";
 /// gate.
 pub const LOCAL_HOOK_NAME: &str = "pre-push.local";
 
-/// The line that makes up husky 9's hooks; `h` next to them does the work.
-const HUSKY_SHIM: &str = r#". "$(dirname "$0")/h""#;
+/// The line that makes up husky 9's hooks, as a `grep` pattern: they
+/// source `h` next to them, found through `$0`. 9.0.1 to 9.1.0 write
+/// `. "${0%/*}/h"`, 9.1.1 and later `. "$(dirname "$0")/h"`.
+const HUSKY_SHIM: &str = r#"^\. ".*[$].*0.*/h"$"#;
 
 /// The line that marks a script as written by this tool.
 pub const MARKER: &str = "# git-land:pre-push-hook";
@@ -197,7 +199,7 @@ pub fn script(binary: Option<&Path>) -> String {
         .unwrap_or_else(|| "''".to_string());
     format!(
         r#"#!/bin/sh
-{MARKER} v3
+{MARKER} v4
 # Written by `git land init`; run it again to update. Do not edit.
 #
 # Lets a push through only when git-land has recorded it as a handoff
@@ -258,7 +260,7 @@ fi
 # husky 9 runs the user's hook that is called like $0, so its shim has to
 # see the name it was installed under.
 if [ -f "${{local_hook%/*}}/h" ] &&
-  grep -qF '{HUSKY_SHIM}' "$local_hook" 2>/dev/null; then
+  grep -q '{HUSKY_SHIM}' "$local_hook" 2>/dev/null; then
   GIT_LAND_SHIM=$local_hook sh -c '. "$GIT_LAND_SHIM"' "${{local_hook%/*}}/{HOOK_NAME}" "$@" <"$input"
   exit $?
 fi
@@ -505,7 +507,7 @@ mod tests {
     #[test]
     fn script_quotes_the_binary_path() {
         let text = script(Some(Path::new("/opt/my tools/it's here/git-land")));
-        assert!(text.starts_with("#!/bin/sh\n# git-land:pre-push-hook v3\n"));
+        assert!(text.starts_with("#!/bin/sh\n# git-land:pre-push-hook v4\n"));
         assert!(
             text.contains("GIT_LAND_BIN='/opt/my tools/it'\\''s here/git-land'\n"),
             "{text}"

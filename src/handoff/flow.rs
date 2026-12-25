@@ -18,11 +18,12 @@ use crate::state::db::{meta_get, meta_set};
 
 use super::body::PrText;
 use super::github::{
-    ExpectedCheck, GitHub, MergeOptions, MergeOutcome, NewPr, PrState, PullRequest, Rollup,
+    ExpectedCheck, GhResult, GitHub, MergeOptions, MergeOutcome, NewPr, PrState, PullRequest,
+    Rollup,
 };
 use super::records::{
-    get_handoff, record_checks, record_handoff, set_pr, set_status, Handoff, HandoffStatus,
-    NewHandoff,
+    get_handoff, handoffs_for_ref, record_checks, record_handoff, set_pr, set_status, Handoff,
+    HandoffStatus, NewHandoff,
 };
 
 /// Colour and description of labels [`submit`] creates when missing.
@@ -90,25 +91,123 @@ pub fn submit_noting(
     if handoff.status == HandoffStatus::Recorded {
         set_status(conn, handoff.id, HandoffStatus::Pushed, now())?;
     }
-    let mut usable = Vec::new();
-    for label in labels {
-        match github.ensure_label(label, LABEL_COLOR, LABEL_DESCRIPTION) {
-            Ok(()) => usable.push(label.clone()),
-            Err(err) => warnings.push(format!(
-                "the pull request of {} goes without the label `{label}`: {err}",
-                handoff.head_branch()
-            )),
+    let token = pr_token(conn, &handoff)?;
+    let (pr, created) = match github.find_open_pr(handoff.head_branch(), &handoff.target_branch)? {
+        Some(pr) => (pr, false),
+        None => {
+            let mut usable = Vec::new();
+            for label in labels {
+                match github.ensure_label(label, LABEL_COLOR, LABEL_DESCRIPTION) {
+                    Ok(()) => usable.push(label.clone()),
+                    Err(err) => warnings.push(format!(
+                        "the pull request of {} goes without the label `{label}`: {err}",
+                        handoff.head_branch()
+                    )),
+                }
+            }
+            let ensured = github.ensure_pr(&NewPr {
+                head: handoff.head_branch().to_string(),
+                base: handoff.target_branch.clone(),
+                title: text.title.clone(),
+                body: format!("{}{}\n", text.body, token_mark(&token)),
+                labels: usable,
+            })?;
+            (ensured.pr, ensured.created)
+        }
+    };
+    record_owner(conn, &handoff, &pr, created)?;
+    set_pr(conn, handoff.id, pr.number, &pr.url, now())?;
+    get_handoff(conn, handoff.id)
+}
+
+// ---- who opened a PR -------------------------------------------------------------
+//
+// A PR for our head and base may have been opened by a person. It is
+// followed like ours, but never merged, closed or changed. Ours carry a
+// random mark in their text that was stored here before `gh pr create` ran,
+// so a PR whose number was never learned (a crash, a lost answer) is still
+// known as ours. The mark is no secret once a PR is public; it tells apart,
+// it does not protect.
+
+/// The mark of this clone for PRs of one branch on one remote; made and
+/// stored at the first call.
+fn pr_token(conn: &Connection, handoff: &Handoff) -> Result<String> {
+    let key = format!("handoff.pr_token.{}.{}", handoff.remote, handoff.ref_name);
+    if let Some(token) = meta_get(conn, &key)?.filter(|token| !token.is_empty()) {
+        return Ok(token);
+    }
+    let token: String =
+        conn.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
+    meta_set(conn, &key, &token)?;
+    Ok(token)
+}
+
+fn token_mark(token: &str) -> String {
+    format!("<!-- git-land:pr:{token} -->")
+}
+
+fn owner_key(handoff_id: i64) -> String {
+    format!("handoff.pr_owner.{handoff_id}")
+}
+
+const OURS: &str = "ours";
+const THEIRS: &str = "theirs:";
+
+/// Was this open PR on the branch of `handoff` opened by somebody else?
+/// Ours carries the mark, or is the recorded PR of an earlier commit of
+/// the branch that did (its text may have been edited since).
+pub fn is_foreign(conn: &Connection, handoff: &Handoff, pr: &PullRequest) -> Result<bool> {
+    if pr.body.contains(&token_mark(&pr_token(conn, handoff)?)) {
+        return Ok(false);
+    }
+    for row in handoffs_for_ref(conn, &handoff.remote, &handoff.ref_name)? {
+        let same = row
+            .pr_url
+            .as_deref()
+            .is_some_and(|url| url.eq_ignore_ascii_case(&pr.url));
+        if !same {
+            continue;
+        }
+        let ours = match meta_get(conn, &owner_key(row.id))? {
+            Some(owner) => owner == OURS,
+            // Recorded before owners were: such a PR was either opened by
+            // this tool, whose texts end in a mark of the older kind, or
+            // taken over.
+            None => pr.body.contains("<!-- git-land:"),
+        };
+        if ours {
+            return Ok(false);
         }
     }
-    let ensured = github.ensure_pr(&NewPr {
-        head: handoff.head_branch().to_string(),
-        base: handoff.target_branch.clone(),
-        title: text.title.clone(),
-        body: text.body.clone(),
-        labels: usable,
-    })?;
-    set_pr(conn, handoff.id, ensured.pr.number, &ensured.pr.url, now())?;
-    get_handoff(conn, handoff.id)
+    Ok(true)
+}
+
+/// Store who opened the PR `handoff` is about to be connected with.
+pub fn record_owner(
+    conn: &Connection,
+    handoff: &Handoff,
+    pr: &PullRequest,
+    created: bool,
+) -> Result<()> {
+    let owner = if created || !is_foreign(conn, handoff, pr)? {
+        OURS.to_string()
+    } else {
+        format!("{THEIRS}{}", pr.author.as_deref().unwrap_or_default())
+    };
+    meta_set(conn, &owner_key(handoff.id), &owner)
+}
+
+/// Who opened the recorded PR of `handoff`, when it was not this tool, for
+/// messages: `@login`, or "somebody else". From the records only.
+pub fn other_owner(conn: &Connection, handoff: &Handoff) -> Result<Option<String>> {
+    Ok(meta_get(conn, &owner_key(handoff.id))?.and_then(|owner| {
+        let login = owner.strip_prefix(THEIRS)?;
+        Some(if login.is_empty() {
+            "somebody else".to_string()
+        } else {
+            format!("@{login}")
+        })
+    }))
 }
 
 /// The PR of `handoff` as GitHub has it now, and only that PR: a number
@@ -116,7 +215,9 @@ pub fn submit_noting(
 /// asked follows from the configuration of the moment. It is ours when its
 /// head is our branch in the repository itself, and it is at the recorded
 /// commit or has the recorded URL (somebody may have pushed to it).
-pub fn pr_of(github: &GitHub, handoff: &Handoff) -> Result<PullRequest> {
+///
+/// "Ours" here is about identity; who opened it is [`other_owner`].
+pub fn pr_of(conn: &Connection, github: &GitHub, handoff: &Handoff) -> Result<PullRequest> {
     let number = handoff.pr_number.ok_or_else(|| {
         Error::State(format!(
             "handoff {} of {} has no pull request yet",
@@ -133,6 +234,10 @@ pub fn pr_of(github: &GitHub, handoff: &Handoff) -> Result<PullRequest> {
         && !pr.cross_repository
         && (same_url || pr.head_sha.as_deref() == Some(handoff.sha.as_str()));
     if ours {
+        if meta_get(conn, &owner_key(handoff.id))?.is_none() {
+            // Recorded by a version that did not ask.
+            record_owner(conn, handoff, &pr, false)?;
+        }
         Ok(pr)
     } else {
         Err(Error::other(format!(
@@ -192,7 +297,7 @@ pub fn look(
     expected: &[ExpectedCheck],
 ) -> Result<Progress> {
     let now = || ctx.clock.now();
-    let pr = pr_of(github, handoff)?;
+    let pr = pr_of(conn, github, handoff)?;
     let at_our_commit = |pr: &PullRequest| pr.head_sha.as_deref() == Some(handoff.sha.as_str());
     if pr.state != PrState::Closed && pr.base != handoff.target_branch {
         return Err(Error::other(format!(
@@ -227,7 +332,7 @@ pub fn look(
     let checks = github.checks(pr.number)?;
     let rollup = checks.rollup_expecting(expected);
     if rollup != Rollup::Pending {
-        let after = pr_of(github, handoff)?;
+        let after = pr_of(conn, github, handoff)?;
         if !at_our_commit(&after) {
             return Ok(Progress::OtherHead {
                 head: after.head_sha,
@@ -258,13 +363,20 @@ pub fn look(
 
 /// Merge the PR of `handoff`, which [`look`] has just called
 /// [`Progress::Green`]: with a merge commit, and only if its head is still
-/// the recorded commit.
+/// the recorded commit. The inner error is `gh`'s. A PR somebody else
+/// opened is an error: it is theirs to merge.
 pub fn merge_green(
     ctx: &Context,
     conn: &Connection,
     github: &GitHub,
     handoff: &Handoff,
-) -> Result<Progress> {
+) -> Result<GhResult<Progress>> {
+    if let Some(owner) = other_owner(conn, handoff)? {
+        return Err(Error::State(format!(
+            "the pull request of {} was opened by {owner} and is not merged from here",
+            handoff.head_branch()
+        )));
+    }
     let number = handoff
         .pr_number
         .ok_or_else(|| Error::State(format!("handoff {} has no pull request yet", handoff.id)))?;
@@ -272,15 +384,16 @@ pub fn merge_green(
         match_head: Some(handoff.sha.clone()),
         ..MergeOptions::default()
     };
-    match github.merge(number, &options)? {
-        MergeOutcome::Merged(pr) => {
+    Ok(match github.merge(number, &options) {
+        Ok(MergeOutcome::Merged(pr)) => {
             set_status(conn, handoff.id, HandoffStatus::Merged, ctx.clock.now())?;
             Ok(Progress::Merged {
                 merge_commit: pr.merge_commit,
             })
         }
-        MergeOutcome::AutoMergeEnabled(_) => Ok(Progress::Green),
-    }
+        Ok(MergeOutcome::AutoMergeEnabled(_)) => Ok(Progress::Green),
+        Err(err) => Err(err),
+    })
 }
 
 /// [`look`], and with `handoff.auto_merge` on [`merge_green`] when the PR
@@ -294,7 +407,11 @@ pub fn follow(
     expected: &[ExpectedCheck],
 ) -> Result<Progress> {
     match look(ctx, conn, github, handoff, expected)? {
-        Progress::Green if ctx.config.handoff.auto_merge => merge_green(ctx, conn, github, handoff),
+        Progress::Green
+            if ctx.config.handoff.auto_merge && other_owner(conn, handoff)?.is_none() =>
+        {
+            Ok(merge_green(ctx, conn, github, handoff)??)
+        }
         progress => Ok(progress),
     }
 }

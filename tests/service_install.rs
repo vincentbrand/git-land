@@ -509,3 +509,82 @@ fn install_warns_about_protected_folders_and_variables_the_service_does_not_get(
         assert!(!plist.contains("secret-value"));
     }
 }
+
+/// A copy of a repository carries the record of the original's service.
+#[test]
+fn a_copy_of_a_repository_leaves_the_service_of_the_original_alone() {
+    for kind in ["launchd", "systemd"] {
+        let setup = Install::new();
+        let repo = &setup.repo;
+        setup
+            .land(repo.path(), kind, &["run", "--install"])
+            .assert_success();
+        let original = setup.files();
+        assert_eq!(original.len(), 1);
+        let copy = repo.root().join("a copy");
+        let copied = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(repo.path())
+            .arg(&copy)
+            .status()
+            .unwrap();
+        assert!(copied.success());
+
+        // Uninstalling in the copy, where nothing was ever installed.
+        let run = setup.land(&copy, kind, &["run", "--uninstall"]);
+        run.assert_success();
+        assert!(run.stdout.contains("left alone"), "{}", run.stdout);
+        assert_eq!(setup.files(), original, "{kind}");
+
+        // Installing there adds one; uninstalling removes only that. Also
+        // with a record of the older kind, which did not say for whom.
+        let record = copy.join(".git/land/service.json");
+        let old = std::fs::read_to_string(repo.path().join(".git/land/service.json")).unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(&old).unwrap();
+        old.as_object_mut().unwrap().remove("common_dir").unwrap();
+        std::fs::write(&record, old.to_string()).unwrap();
+        let run = setup.land(&copy, kind, &["run", "--install"]);
+        run.assert_success();
+        assert!(
+            run.stdout.contains("belongs to the repository at"),
+            "{}",
+            run.stdout
+        );
+        assert_eq!(setup.files().len(), 2, "{kind}");
+        setup
+            .land(&copy, kind, &["run", "--uninstall"])
+            .assert_success();
+        assert_eq!(setup.files(), original, "{kind}");
+    }
+}
+
+/// The record is only believed about files of ours.
+#[test]
+fn a_record_that_names_another_file_deletes_nothing() {
+    let setup = Install::new();
+    let repo = &setup.repo;
+    setup
+        .land(repo.path(), "launchd", &["run", "--install"])
+        .assert_success();
+    let ours = setup.files();
+    let foreign = repo.root().join("com.git-land.elsewhere.plist");
+    std::fs::write(&foreign, "x").unwrap();
+    let dir = setup.dir.clone();
+    let other = dir.join("com.example.other.plist");
+    std::fs::write(&other, "x").unwrap();
+    for file in [&foreign, &other] {
+        let record = serde_json::json!({
+            "file": file, "name": "com.example.other", "common_dir": "/no/such/repository"
+        });
+        std::fs::write(
+            repo.path().join(".git/land/service.json"),
+            record.to_string(),
+        )
+        .unwrap();
+        let run = setup.land(repo.path(), "launchd", &["run", "--install"]);
+        run.assert_success();
+        assert!(run.stdout.contains("left alone"), "{}", run.stdout);
+        assert!(file.is_file());
+    }
+    assert!(ours.iter().all(|name| dir.join(name).is_file()));
+}

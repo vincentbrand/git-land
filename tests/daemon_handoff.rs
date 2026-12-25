@@ -333,3 +333,41 @@ fn a_batch_behind_an_undecided_one_waits_loudly_and_then_lands_by_itself() {
         );
     }
 }
+
+/// Somebody merges while a batch is on GitHub: the runner builds it again
+/// by itself and says so.
+#[test]
+fn the_runner_builds_a_batch_again_when_the_target_moved_under_it() {
+    let rig = Rig::new(&Settings::default());
+    rig.gh_script(json!({"rules": [{"head": "*", "checks": [{"test": "IN_PROGRESS"}]}]}));
+    rig.branch("agent/a", None);
+    let mut runner = rig.spawn();
+    rig.wait_for("the first PR", || rig.prs().len() == 1);
+    let theirs = rig
+        .repo
+        .branch_from("elsewhere", "develop", &[("theirs.txt", "x\n")]);
+    rig.repo.git(&[
+        "push",
+        "--quiet",
+        "--no-verify",
+        "origin",
+        &format!("{theirs}:develop"),
+    ]);
+    rig.gh_script(json!({"rules": [{"head": "*", "checks": [{"test": "SUCCESS"}]}]}));
+    rig.wait_for("the branch to land", || landed(&rig, &["agent/a"]));
+    let (code, _) = runner.terminate();
+    assert_eq!(code, 0, "{}", runner.stderr());
+    let batches = rig.batches();
+    assert_eq!(batches.len(), 2, "{}", rig.dump());
+    assert!(
+        batches.iter().any(|batch| batch.state == BatchState::Landed
+            && batch.base_commit.as_deref() == Some(theirs.as_str())),
+        "{}",
+        rig.dump()
+    );
+    assert!(
+        rig.log().contains("built again on the new develop"),
+        "{}",
+        rig.log()
+    );
+}

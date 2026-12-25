@@ -64,7 +64,7 @@ One thing: the `pre-push` file is byte for byte the script this git-land binary 
 
 `git land init` never overwrites or edits a pre-push hook it did not write (a team script, a hook manager's shim). It renames it to `pre-push.local` in the same directory and installs its own script, and says so. On every push the script runs the gate first. If the gate allows the push, it runs `pre-push.local` with the same arguments and the same input, and the push proceeds only if that exits 0. The input is read once and handed to both, so neither starves the other.
 
-husky 9 finds your hook (`.husky/pre-push`) by the name its own shim is called under, so the script runs a kept husky shim under the name `pre-push`.
+husky 9 (9.0 and 9.1) finds your hook (`.husky/pre-push`) by the name its own shim is called under, so the script runs a kept husky shim under the name `pre-push`.
 
 If a different `pre-push.local` already exists, init changes nothing and stops with an error: merge the two hooks into `pre-push.local`, remove `pre-push`, run init again.
 
@@ -113,7 +113,7 @@ Use a dedicated identity for git land (a machine user or a GitHub App). Then, un
    - Rules: **Require a pull request before merging**, **Require status checks to pass** (name the jobs of your CI workflow), **Block force pushes**, **Restrict deletions**.
    - No bypass for the git land identity: it merges through PRs like everyone else.
 
-   Required status checks are also what makes `handoff.auto_merge = true` work: GitHub only accepts auto-merge on a branch that requires something, and "Allow auto-merge" has to be switched on in the repository settings.
+   `handoff.auto_merge = true` does not need this rule, nor "Allow auto-merge": git land merges an ordinary green pull request itself. The rule makes GitHub insist on it as well.
 3. If tags start workflows in your repository, add a tag ruleset with **Restrict creations** as well.
 
 Check it from an agent's shell: `git push --no-verify origin HEAD:refs/heads/agent/lock-test` must be rejected by GitHub ("push declined due to repository rule violations").
