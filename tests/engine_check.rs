@@ -1867,7 +1867,8 @@ fn a_job_listed_as_not_local_is_unknown_whatever_act_says() {
             assert_eq!(summary(&result, "ci.yml/lint"), pair("green", "passed"));
         }
         // Only that job: a failure elsewhere is still red.
-        let (status, result) = setup.json(r#"{"jobs": {"lint": "failure"}}"#, &[]);
+        let lint_fails = r#"{"jobs": {"lint": "failure"}}"#;
+        let (status, result) = setup.json(lint_fails, &[("GIT_LAND_NO_CACHE", "1")]);
         assert_eq!(status, 1);
         assert_eq!(summary(&result, "ci.yml/lint"), pair("red", "step-failed"));
     }
