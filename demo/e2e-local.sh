@@ -310,7 +310,7 @@ expect_entry() { # <branch> <field> <value> [<text>]
     }
 }
 our_containers() { docker ps -a --format '{{.Names}}' | grep -c '^act-CI-' || true; }
-our_act() { pgrep -f "act pull_request.*$D/repo" | wc -l | tr -d ' '; }
+our_act() { pgrep -f "[a]ct pull_request.*$D/repo" | wc -l | tr -d ' '; }
 scratch_dirs() { find .git/land/worktrees -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '; }
 wants() { [ -z "$ONLY" ] || case "$ONLY" in *",$1,"*) return 0 ;; *) return 1 ;; esac }
 section() {
@@ -927,7 +927,7 @@ p.send_signal(signal.SIGINT)
 p.wait()
 time.sleep(1)
 PY
-    check "SIGINT during \`git land check\`: act is stopped with it" sh -c "[ \"\$(pgrep -f 'act pull_request.*$D/repo' | wc -l)\" -eq 0 ]"
+    check "SIGINT during \`git land check\`: act is stopped with it" sh -c "[ \"\$(pgrep -f '[a]ct pull_request.*$D/repo' | wc -l)\" -eq 0 ]"
     check "SIGINT during \`git land check\`: no container is left running" sh -c "! docker ps --format '{{.Names}}' | grep -q '^act-CI-'"
     check "SIGINT during \`git land check\`: the scratch checkout is removed" sh -c "[ \"\$(find .git/land/worktrees -mindepth 1 -maxdepth 1 | wc -l)\" -eq 0 ]"
     # Let the orphaned act (if any) finish, so nothing of this script outlives it.
