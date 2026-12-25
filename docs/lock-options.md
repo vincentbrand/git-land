@@ -64,9 +64,11 @@ One thing: the `pre-push` file is byte for byte the script this git-land binary 
 
 `git land init` never overwrites or edits a pre-push hook it did not write (a team script, a hook manager's shim). It renames it to `pre-push.local` in the same directory and installs its own script, and says so. On every push the script runs the gate first. If the gate allows the push, it runs `pre-push.local` with the same arguments and the same input, and the push proceeds only if that exits 0. The input is read once and handed to both, so neither starves the other.
 
-If `pre-push.local` already exists, init changes nothing and stops with an error: merge the two hooks into `pre-push.local`, remove `pre-push`, run init again.
+husky 9 finds your hook (`.husky/pre-push`) by the name its own shim is called under, so the script runs a kept husky shim under the name `pre-push`.
 
-A hook manager that rewrites `pre-push` later (husky, lefthook on install) removes the gate. Doctor reports that, and `git land init` puts it back.
+If a different `pre-push.local` already exists, init changes nothing and stops with an error: merge the two hooks into `pre-push.local`, remove `pre-push`, run init again.
+
+A hook manager that rewrites `pre-push` later (husky, lefthook on install) removes the gate. Doctor reports that, and `git land init` puts it back (the rewritten hook is the one it already keeps as `pre-push.local`).
 
 ### Removing the hook
 
