@@ -343,7 +343,11 @@ fn a_branch_or_commit_can_be_named() {
     let run = calls.iter().find(|call| call["kind"] == "run").unwrap();
     assert_eq!(run["head"], feature);
     let cwd = PathBuf::from(run["cwd"].as_str().unwrap());
-    assert!(cwd.starts_with(setup.repo.state_dir()), "{}", cwd.display());
+    assert!(
+        cwd.starts_with(setup.repo.scratch_root()),
+        "{}",
+        cwd.display()
+    );
 
     // A commit-ish instead of a branch.
     let run = setup.check_with(

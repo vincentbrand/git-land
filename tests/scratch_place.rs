@@ -1,6 +1,6 @@
 //! Where scratch checkouts are: outside every `.git`, and never shared
 //! between a repository and a copy of it. Through the binary, whose cache
-//! directory is below the throwaway `HOME`.
+//! directory is in the throwaway directory of the test.
 
 mod common;
 
@@ -51,7 +51,7 @@ fn a_check_runs_outside_every_git_directory() {
         "Vite refuses to serve files below a .git: {}",
         cwd.display()
     );
-    assert!(cwd.starts_with(repo.root().join("home")), "{cwd:?}");
+    assert!(cwd.starts_with(repo.root().join("cache dir")), "{cwd:?}");
     assert!(!cwd.exists(), "removed after the check");
     // The old name leads there.
     assert_eq!(cwd.parent().unwrap(), repo.scratch_root());

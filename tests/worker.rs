@@ -137,11 +137,10 @@ fn ten_branches_each_end_in_the_expected_state() {
     assert!(summary.recovery.is_empty());
 
     // Every check ran in its own detached scratch worktree at exactly the
-    // queued commit, below the state directory (whose path has a space).
+    // queued commit.
     let calls = fake.calls();
     assert_eq!(calls.len(), 9 + MAX_CHECK_ATTEMPTS as usize);
     let scratch_root = repo.scratch_root();
-    assert!(scratch_root.to_str().unwrap().contains(' '));
     let mut seen_dirs = std::collections::HashSet::new();
     for call in &calls {
         assert_eq!(call.head, call.commit);

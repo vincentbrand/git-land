@@ -41,7 +41,6 @@ fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
     let scratch = Scratch::create(&ctx, &sha).unwrap();
     let path = scratch.path().to_path_buf();
     assert!(path.starts_with(repo.scratch_root()));
-    assert!(path.to_str().unwrap().contains(' '), "path has a space");
 
     // HEAD detached at the commit, clean tree.
     assert_eq!(repo.git_in(&path, &["rev-parse", "HEAD"]), sha);

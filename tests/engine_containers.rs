@@ -35,7 +35,8 @@ echo "$*" >> "$D/calls"
 number() { cat "$D/$1" 2>/dev/null || echo 0; }
 scratch() {
   if [ ! -s "$D/scratch" ]; then
-    ls -d "$FAKE_SCRATCH_ROOT"/w-* 2>/dev/null | head -1 > "$D/scratch"
+    root=$(cd "$FAKE_SCRATCH_ROOT" 2>/dev/null && pwd -P)
+    ls -d "$root"/w-* 2>/dev/null | head -1 > "$D/scratch"
   fi
   cat "$D/scratch"
 }
@@ -124,7 +125,8 @@ impl Setup {
             .args(args)
             .env("PATH", path)
             .env("FAKE_DOCKER_DIR", &self.docker)
-            .env("FAKE_SCRATCH_ROOT", self.repo.scratch_root())
+            // A link the check itself may still have to make.
+            .env("FAKE_SCRATCH_ROOT", self.repo.state_dir().join("worktrees"))
             .env("ACT_STANDIN_SCENARIO", scenario)
             .env("ACT_STANDIN_LOG", &self.log)
             .env("GIT_LAND_ACT_KILL_GRACE_SECONDS", "3")
