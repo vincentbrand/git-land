@@ -1390,4 +1390,116 @@ mod tests {
         );
         assert!(refs.secrets.is_empty() && refs.vars.is_empty());
     }
+
+    fn needs(script: &str) -> &'static str {
+        let step = format!("    runs-on: x\n    steps:\n      - run: |\n          {script}\n");
+        let steps = job(&step).steps;
+        match (&steps.problem, &steps.history) {
+            (Some(_), _) => "never",
+            (None, Some(_)) => "history",
+            (None, None) => "commit",
+        }
+    }
+
+    #[test]
+    fn git_commands_that_need_more_than_the_commit() {
+        for script in [
+            "git status --porcelain",
+            "test -z \"$(git status --porcelain)\"",
+            "git diff --exit-code",
+            "git diff --exit-code -- ../docs",
+            "git log -1 --format=%s",
+            "git log -n 1",
+            "git rev-parse HEAD",
+            "git config --global user.name x",
+            "git ls-files | grep x",
+            "sudo apt-get install git",
+            "echo git fetch",
+            "# git fetch origin",
+            "legit push",
+        ] {
+            assert_eq!(needs(script), "commit", "{script}");
+        }
+        for script in [
+            "git diff --name-only origin/develop...HEAD | grep -q src",
+            "if git -C . diff --quiet origin/$BASE; then exit 1; fi",
+            "FILES=$(git diff --name-only a..b)",
+            "git --no-pager log --oneline",
+            "git merge-base a b",
+            "npm ci && git rev-list --count HEAD",
+            "git diff ${{ github.event.pull_request.base.sha }}",
+        ] {
+            assert_eq!(needs(script), "history", "{script}");
+        }
+        for script in [
+            "git fetch origin develop",
+            "git push",
+            "V=$(git describe --tags)",
+            "git diff HEAD^ HEAD",
+            "git diff HEAD~1",
+        ] {
+            assert_eq!(needs(script), "never", "{script}");
+        }
+    }
+
+    #[test]
+    fn a_shell_script_that_reads_act() {
+        assert_eq!(needs("if [ -z \"$ACT\" ]; then exit 1; fi"), "never");
+        assert_eq!(needs("echo ${ACT:-no}"), "never");
+        assert_eq!(needs("echo $ACTION $REACT ACT"), "commit");
+    }
+
+    #[test]
+    fn steps_that_need_github() {
+        let steps = |yaml: &str| {
+            job(&format!("    runs-on: x\n    steps:\n{yaml}"))
+                .steps
+                .problem
+                .is_some()
+        };
+        assert!(!steps("      - uses: actions/checkout@v4\n"));
+        assert!(!steps(
+            "      - uses: actions/checkout@v4\n        with: {fetch-depth: 0}\n"
+        ));
+        assert!(steps("      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n"));
+        assert!(steps("      - uses: dorny/paths-filter@v3\n"));
+        assert!(steps("      - uses: tj-actions/changed-files@v45\n"));
+    }
+
+    #[test]
+    fn a_runner_chosen_by_a_variable_with_a_default() {
+        let j = job("    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}\n");
+        assert_eq!(
+            j.runs_on,
+            RunsOn::VarOr {
+                var: "CI_RUNNER_LINUX".into(),
+                label: "ubuntu-latest".into()
+            }
+        );
+        assert!(j.refs.vars.is_empty(), "judged as a runner, not an input");
+        for other in [
+            "${{ vars.X }}",
+            "${{ vars.X || vars.Y }}",
+            "${{ inputs.x || 'ubuntu-latest' }}",
+            "${{ vars.X || 'a' || 'b' }}",
+        ] {
+            let j = job(&format!("    runs-on: \"{other}\"\n"));
+            assert!(matches!(j.runs_on, RunsOn::Unresolved(_)), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_composite_action_is_read_like_a_job() {
+        let (refs, steps) = parse_action(
+            "name: x\nruns:\n  using: composite\n  steps:\n    - if: github.actor != 'a'\n      run: git fetch\n      shell: bash\n    - uses: ./other\n",
+        )
+        .unwrap();
+        assert!(refs.cond_github.contains("actor"));
+        assert!(steps.problem.is_some());
+        assert_eq!(names(&steps.local_actions), ["./other"]);
+        let (refs, steps) =
+            parse_action("runs:\n  using: node20\n  main: dist/index.js\n").unwrap();
+        assert_eq!((refs, steps), (Refs::default(), Steps::default()));
+        assert!(parse_action("name: x\n").is_err());
+    }
 }

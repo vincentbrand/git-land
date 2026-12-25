@@ -300,7 +300,14 @@ fn double_runs_are_detected_across_trigger_shapes() {
             "{hit}"
         );
     }
-    for (name, _) in &singles {
+    // Runs for the batch, but only on push: a local check never sees it.
+    let push_only = ["push-only.yml", "other-base.yml"];
+    for name in push_only {
+        let hit = found.iter().find(|line| line.contains(&format!("{name}:")));
+        let hit = hit.unwrap_or_else(|| panic!("{name} not reported:\n{}", run.stdout));
+        assert!(hit.contains("a local check does not"), "{hit}");
+    }
+    for (name, _) in singles.iter().filter(|(name, _)| !push_only.contains(name)) {
         assert!(
             !found.iter().any(|line| line.contains(&format!("{name}:"))),
             "{name} wrongly reported:\n{}",
@@ -313,7 +320,7 @@ fn double_runs_are_detected_across_trigger_shapes() {
         .unwrap();
     assert!(broken.contains("cannot read the triggers"), "{broken}");
     assert!(!run.stdout.contains("notes.txt"));
-    assert_eq!(found.len(), doubles.len() + 1);
+    assert_eq!(found.len(), doubles.len() + push_only.len() + 1);
 }
 
 #[test]

@@ -881,11 +881,13 @@ pub fn github_trusted(path: &str, settings: &Settings) -> bool {
 
 /// Does the local event payload hold a usable value for
 /// `github.event.<...>`? More than what is trusted in a condition: the
-/// two commit ids are there to be passed on (to a diff). The number is
-/// not: there is no pull request yet, and number 1 is somebody else's.
+/// two commit ids and the number are there to be passed on (to a diff, a
+/// label). With a token the number is not: there is no pull request yet,
+/// and a job could ask GitHub about number 1, which is somebody else's.
 fn event_provided(path: &str, settings: &Settings) -> bool {
     github_trusted(path, settings)
         || match path {
+            "event.number" | "event.pull_request.number" => !settings.has_github_token(),
             "event.pull_request.head.sha" => settings.head_sha.is_some(),
             "event.pull_request.base.sha" => settings.base_sha.is_some(),
             _ => false,
@@ -1556,6 +1558,181 @@ pub(crate) mod tests {
         assert_eq!(include.leaves[0].legs, Legs::Count(2));
         let dynamic = single("    runs-on: ubuntu-latest\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n", &s);
         assert_eq!(dynamic.leaves[0].legs, Legs::Unknown);
+    }
+
+    /// The preflight code of job `j` with these steps (and more files).
+    fn code_with(head: &str, steps: &str, more: &[(&str, &str)]) -> Option<&'static str> {
+        let text = format!("name: CI\non: pull_request\n{head}jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{steps}");
+        let read = |path: &str| {
+            more.iter()
+                .find(|(name, _)| *name == path)
+                .map(|(_, text)| text.to_string())
+        };
+        let plan = plan_files(&[("ci.yml".to_string(), text)], &settings(), &read);
+        plan.jobs[0].preflight.as_ref().map(|reason| reason.code)
+    }
+
+    /// Each of these was green with real act while the guarded step, which
+    /// would fail on GitHub, never ran.
+    #[test]
+    fn conditions_that_differ_on_this_machine() {
+        let guarded = |condition: &str| format!("      - if: {condition}\n        run: exit 1\n");
+        let untrusted = Some(reason::UNTRUSTED_CONTEXT);
+        for condition in [
+            "${{ !env.ACT }}",
+            "runner.arch == 'X64'",
+            "env.GITHUB_ACTOR != 'nektos/act'",
+            "env['ACT'] != 'true'",
+            "contains(toJSON(env), 'x')",
+        ] {
+            assert_eq!(
+                code_with("", &guarded(condition), &[]),
+                untrusted,
+                "{condition}"
+            );
+        }
+        for condition in [
+            "runner.os == 'Linux'",
+            "env.MODE == 'full'",
+            "steps.x.outputs.y == 'true'",
+            "always()",
+        ] {
+            assert_eq!(code_with("", &guarded(condition), &[]), None, "{condition}");
+        }
+        // Through an `env:` entry, directly and in two hops.
+        let env = "env:\n  WHO: ${{ github.actor }}\n  AGAIN: ${{ env.WHO }}\n  FIXED: yes\n";
+        assert_eq!(code_with(env, &guarded("env.WHO != 'x'"), &[]), untrusted);
+        assert_eq!(code_with(env, &guarded("env.AGAIN != 'x'"), &[]), untrusted);
+        assert_eq!(code_with(env, &guarded("env.FIXED == 'yes'"), &[]), None);
+    }
+
+    #[test]
+    fn local_actions_are_part_of_the_job() {
+        let uses = "      - uses: ./.github/actions/x\n";
+        let action = |steps: &str| {
+            format!("name: x\nruns:\n  using: composite\n  steps:\n{steps}      shell: bash\n")
+        };
+        let code = |text: &str| code_with("", uses, &[("./.github/actions/x/action.yml", text)]);
+        assert_eq!(code(&action("    - run: echo hi\n")), None);
+        assert_eq!(
+            code(&action(
+                "    - if: github.actor != 'a'\n      run: exit 1\n"
+            )),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        assert_eq!(
+            code_with("", uses, &[]),
+            Some(reason::UNTRUSTED_CONTEXT),
+            "an action nobody can read"
+        );
+        // An untrusted value handed over as an input.
+        let with = format!("{uses}        with: {{who: \"${{{{ github.actor }}}}\"}}\n");
+        let by_input = action("    - if: inputs.who != 'a'\n      run: exit 1\n");
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        // Actions that use each other do not go round for ever.
+        let round = action("    - uses: ./.github/actions/x\n");
+        assert_eq!(code(&round), None);
+    }
+
+    #[test]
+    fn history_needs_a_full_checkout() {
+        let diff = "      - run: git diff --name-only origin/develop...HEAD\n";
+        assert_eq!(code_with("", diff, &[]), Some(reason::UNTRUSTED_CONTEXT));
+        let full =
+            format!("      - uses: actions/checkout@v4\n        with: {{fetch-depth: 0}}\n{diff}");
+        assert_eq!(code_with("", &full, &[]), None);
+        let text = |steps: &str| {
+            format!(
+                "on: pull_request\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+            )
+        };
+        assert!(plan_of(&[("ci.yml", &text(&full))], &settings()).reads_history);
+        assert!(
+            !plan_of(
+                &[("ci.yml", &text("      - run: git status\n"))],
+                &settings()
+            )
+            .reads_history
+        );
+    }
+
+    /// A job that decides from a diff whether another one applies: the
+    /// answer proves nothing when the diff cannot be the same on GitHub.
+    #[test]
+    fn a_changed_files_job_decides_only_with_full_history() {
+        let gate = |checkout: &str| {
+            let text = format!("on: pull_request\njobs:\n  changes:\n    runs-on: ubuntu-latest\n    steps:\n{checkout}      - run: git diff --name-only origin/develop...HEAD\n  test:\n    needs: changes\n    if: needs.changes.outputs.src == 'true'\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n");
+            let plan = plan_of(&[("ci.yml", &text)], &settings());
+            plan.jobs[1].if_untrusted.is_some()
+        };
+        assert!(gate(""));
+        assert!(!gate(
+            "      - uses: actions/checkout@v4\n        with: {fetch-depth: 0}\n"
+        ));
+    }
+
+    #[test]
+    fn the_runner_variable_uses_its_default() {
+        let text = |label: &str| {
+            format!("on: pull_request\njobs:\n  j:\n    runs-on: ${{{{ vars.CI_RUNNER || '{label}' }}}}\n    steps:\n      - run: x\n")
+        };
+        let code = |label: &str, settings: &Settings| {
+            plan_of(&[("ci.yml", &text(label))], settings).jobs[0]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        let mut s = settings();
+        assert_eq!(code("ubuntu-latest", &s), None);
+        assert_eq!(code("macos-latest", &s), Some(reason::UNSUPPORTED_RUNNER));
+        s.vars.insert("CI_RUNNER".to_string());
+        assert_eq!(code("ubuntu-latest", &s), Some(reason::RUNNER_UNRESOLVED));
+    }
+
+    #[test]
+    fn a_called_workflow_sees_the_secrets_it_is_handed() {
+        let callee = "on: workflow_call\njobs:\n  i:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.TOKEN }}\n";
+        let code = |secrets: &str| {
+            let caller = format!(
+                "on: pull_request\njobs:\n  c:\n    uses: ./.github/workflows/r.yml\n{secrets}"
+            );
+            plan_of(&[("ci.yml", &caller), ("./r.yml", callee)], &settings()).jobs[0]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        assert_eq!(code("    secrets:\n      TOKEN: literal\n"), None);
+        assert_eq!(
+            code("    secrets:\n      OTHER: literal\n"),
+            Some(reason::MISSING_SECRET)
+        );
+        assert_eq!(code("    secrets: inherit\n"), Some(reason::MISSING_SECRET));
+        assert_eq!(
+            code("    secrets:\n      TOKEN: ${{ secrets.MINE }}\n"),
+            Some(reason::MISSING_SECRET)
+        );
+    }
+
+    #[test]
+    fn two_jobs_with_one_name_share_a_container() {
+        let text = |second: &str| {
+            format!("name: CI\non: pull_request\njobs:\n  a:\n    name: Test\n    runs-on: ubuntu-latest\n    steps: [{{run: x}}]\n  b:\n    name: {second}\n    runs-on: ubuntu-latest\n    steps: [{{run: x}}]\n")
+        };
+        let ambiguous = |second: &str| {
+            plan_of(&[("ci.yml", &text(second))], &settings())
+                .jobs
+                .iter()
+                .all(|job| {
+                    job.preflight
+                        .as_ref()
+                        .is_some_and(|reason| reason.code == reason::AMBIGUOUS_JOB)
+                })
+        };
+        assert!(ambiguous("Test"));
+        assert!(!ambiguous("Test 2"));
     }
 
     #[test]

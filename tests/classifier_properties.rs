@@ -653,8 +653,8 @@ fn a_failed_cleanup_does_not_take_a_proven_success_away() {
     let printed = format!(
         "{}{}\n",
         pass.stdout,
-        serde_json::json!({"job": "Spike CI/build", "jobID": "build", "level": "info",
-            "raw_output": true, "msg": CLEANUP})
+        serde_json::json!({"job": "Spike CI/build", "jobID": "build", "level": "debug",
+            "matrix": {}, "raw_output": true, "msg": CLEANUP})
     );
     assert_eq!(judge(&jobs, &printed, ""), mismatch);
     // No proof of success, no green: the last line of the job is missing.
@@ -1016,7 +1016,7 @@ fn hazard_14_files_that_are_not_in_the_commit() {
     // refuses such a directory before running:
     // tests/engine_api.rs, `a_dirty_checkout_is_an_error_not_a_verdict`.
     assert_eq!(
-        of(&final_outcomes("context-worktree-detached"), "ci.yml/ctx"),
+        of(&output_only("context-worktree-detached"), "ci.yml/ctx"),
         ("green", "passed")
     );
 }

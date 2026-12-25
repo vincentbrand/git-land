@@ -24,6 +24,10 @@ fn limits(concurrency: usize) -> Limits {
 
 // ---- scratch checkout lifecycle ----------------------------------------------
 
+/// The refs of a scratch checkout. Without any, act's copy of it is not a
+/// git repository.
+const SCRATCH_REFS: &str = "refs/git-land/head\nrefs/remotes/origin/develop";
+
 #[test]
 fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
     let repo = TestRepo::new();
@@ -74,7 +78,11 @@ fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
     assert!(!git_dir.join("objects/info/alternates").exists());
     assert!(!git_dir.join("commondir").exists());
     assert_eq!(repo.git_in(&path, &["remote"]), "", "no remote");
-    assert_eq!(repo.git_in(&path, &["for-each-ref"]), "", "no refs at all");
+    assert_eq!(
+        repo.git_in(&path, &["for-each-ref", "--format=%(refname)"]),
+        SCRATCH_REFS,
+        "no branch and no tag, only what git in a job needs"
+    );
     let config = std::fs::read_to_string(git_dir.join("config")).unwrap();
     assert!(
         !config.contains(repo.path().to_str().unwrap()),
@@ -263,7 +271,10 @@ fn a_merge_made_in_a_scratch_checkout_can_be_exported_under_a_land_ref() {
     assert_eq!(repo.sha("agent/a"), a);
     assert_eq!(repo.git_in(&agent, &["status", "--porcelain"]), "");
     // The scratch checkout itself is left without the temporary ref.
-    assert_eq!(inside.run(["for-each-ref"]).unwrap(), "");
+    assert_eq!(
+        inside.run(["for-each-ref", "--format=%(refname)"]).unwrap(),
+        SCRATCH_REFS
+    );
     scratch.remove().unwrap();
 }
 

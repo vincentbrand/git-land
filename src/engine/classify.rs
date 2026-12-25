@@ -925,7 +925,7 @@ mod tests {
     #[test]
     fn rule_data_is_valid() {
         let rules = rules();
-        assert_eq!(rules.version, 1);
+        assert_eq!(rules.version, 2);
         let all = rules
             .stderr_fatal
             .iter()
