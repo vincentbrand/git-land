@@ -1,7 +1,7 @@
 //! "Unknown is the default", as properties: whatever is done to `act`'s
 //! output, a job is green only when the complete success evidence for it
 //! is there. Plus one named regression test per false-green hazard of
-//! `docs/act-findings.md` ("Every way a job could be read as green by
+//! `notes/act-findings.md` ("Every way a job could be read as green by
 //! mistake").
 //!
 //! The checks run on the output alone (preflight switched off), which is

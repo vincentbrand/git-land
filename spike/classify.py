@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference classifier for the spike: applies classifier-rules.json to every
 fixture and compares the result with expected.json. It is the executable form
-of the rule table in docs/act-findings.md, not production code.
+of the rule table in notes/act-findings.md, not production code.
 
     classify.py            check all fixtures (exit 1 on any mismatch)
     classify.py <fixture>  print the classification of one fixture

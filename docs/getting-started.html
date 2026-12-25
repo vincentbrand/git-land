@@ -37,6 +37,7 @@
 <h4>Reference</h4><ul>
 <li><a href="configuration.html">Configuration</a></li>
 <li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="locks.html">Push gate & locks</a></li>
 <li><a href="limitations.html">Status & known limits</a></li>
 <li><a href="glossary.html">Glossary</a></li>
 </ul>
@@ -239,7 +240,7 @@ git land run --install    <span class="c"># or: as a service that survives logou
 <p>From here on, branches matching <code>watch.branches</code> (<code>agent/*</code> by default) are picked up, checked, batched and sent without any command. <code>--install</code> registers a launchd agent on macOS or a systemd user unit on Linux; <code>git land run --uninstall</code> removes it.</p></li>
 
 <li><h3>Choose a real lock</h3>
-<p>The gate stops honest mistakes; <code>git push --no-verify</code> walks past it. To make sure agents cannot push around git land, set up one of the <a href="architecture.html#locks">two locks</a>: no push credentials for agents, or a GitHub ruleset.</p></li>
+<p>The gate stops honest mistakes; <code>git push --no-verify</code> walks past it. To make sure agents cannot push around git land, set up one of the <a href="locks.html#lock1">two locks</a>: no push credentials for agents, or a GitHub ruleset.</p></li>
 </ol>
 
 <h3>What appears on disk</h3>

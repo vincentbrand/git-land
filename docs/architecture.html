@@ -44,6 +44,7 @@
 <li><a href="#handoff">The handoff</a></li>
 <li><a href="#source">Finding your way in the source</a></li>
 </ul></li>
+<li><a href="locks.html">Push gate & locks</a></li>
 <li><a href="limitations.html">Status & known limits</a></li>
 <li><a href="glossary.html">Glossary</a></li>
 </ul>
@@ -193,7 +194,7 @@ exit 1</code></pre>
   <li>A fresh clone of the repository has no hook at all.</li>
   <li>The records the gate trusts sit in the same repository; whoever can write there can forge one.</li>
 </ul>
-<p>So the hook catches honest mistakes, instantly and with a helpful message. To actually <em>enforce</em> the flow you need one of two real locks. Neither is something git land sets up for you; both are documented in <code>docs/lock-options.md</code>.</p>
+<p>So the hook catches honest mistakes, instantly and with a helpful message. To actually <em>enforce</em> the flow you need one of two real locks. Neither is something git land sets up for you; <a href="locks.html">Push gate &amp; locks</a> says how to set up each.</p>
 
 <figure>
   <div class="frame">
@@ -295,7 +296,7 @@ exit 1</code></pre>
 
 <h3>Stage 5, the classifier: distrust by default</h3>
 <p>The classifier's rule is simple to state: <strong>a job is green only when <code>act</code> printed an explicit “job succeeded” line for it, exactly once per variant, and nothing else in the run contradicts it.</strong> Everything else is unknown, unless there is clear proof of a real test failure, which is red.</p>
-<p>That strictness comes from experiments recorded in <code>docs/act-findings.md</code>. Some of what they found:</p>
+<p>That strictness comes from experiments recorded in <code>notes/act-findings.md</code>. Some of what they found:</p>
 <div class="table-scroll"><table>
 <thead><tr><th>What <code>act</code> does</th><th>How a naive tool would read it</th><th>What git land says</th></tr></thead>
 <tbody>
@@ -527,7 +528,7 @@ exit 1</code></pre>
 <tr><td><code>src/learning/</code>, <code>src/report.rs</code></td><td><code>skips.rs</code>, <code>drift.rs</code>, <code>matcher.rs</code> (which GitHub check is which local job); the savings report</td></tr>
 <tr><td><code>tests/</code></td><td>Integration tests on throwaway repositories, with scripted stand-ins for <code>act</code> and <code>gh</code>; 90+ recorded <code>act</code> runs in <code>tests/fixtures/act/</code></td></tr>
 <tr><td><code>plans/</code></td><td>The design, in eight short documents (00 to 07)</td></tr>
-<tr><td><code>docs/act-findings.md</code></td><td>What real <code>act</code> does, observed. The basis for every classifier rule.</td></tr>
+<tr><td><code>notes/act-findings.md</code></td><td>What real <code>act</code> does, observed. The basis for every classifier rule.</td></tr>
 <tr><td><code>demo/</code></td><td>The practice repository generator and its verifier</td></tr>
 </tbody></table></div>
 <p>The module documentation at the top of each <code>mod.rs</code> is the precise reference for its rules; this page is the plain-language version.</p>
@@ -535,7 +536,7 @@ exit 1</code></pre>
 <h3>How it is tested</h3>
 <p>The test suite needs neither Docker nor network access. A small script stands in for <code>act</code> and replays output that was recorded from real runs; another stands in for <code>gh</code>. Git repositories are created fresh for each test and thrown away. The clock can be pinned with <code>GIT_LAND_NOW</code>. That makes the tests fast and repeatable, with one consequence worth knowing: they prove the tool handles the <code>act</code> output that was recorded, not every output a future <code>act</code> might produce.</p>
 
-<div class="next"><a href="configuration.html">← Configuration</a><a href="limitations.html">Status & known limits →</a></div>
+<div class="next"><a href="configuration.html">← Configuration</a><a href="locks.html">Push gate & locks →</a></div>
 </main>
 </div>
 <footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>

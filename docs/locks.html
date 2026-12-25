@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push gate &amp; locks · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="locks.html" class="current" aria-current="page">Push gate & locks</a></li>
+<li><ul class="toc">
+<li><a href="#why">Why the hook alone is not a lock</a></li>
+<li><a href="#allows">What the hook allows</a></li>
+<li><a href="#installed">Where the hook is installed</a></li>
+<li><a href="#existing">An existing pre-push hook</a></li>
+<li><a href="#removing">Removing the hook</a></li>
+<li><a href="#lock1">Lock 1: no push credentials</a></li>
+<li><a href="#lock2">Lock 2: a GitHub ruleset</a></li>
+<li><a href="#both">Both</a></li>
+<li><a href="#triggers">Workflow triggers</a></li>
+</ul></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Push gate & locks</h1>
+<p class="lede"><code>git land init</code> installs a <code>pre-push</code> hook. It lets a push through only when git land has recorded it as a handoff: a batch branch, or a regular-path branch, at that exact commit. Everything else is refused with a message that points to <code>git land add</code>. This page says exactly what the hook allows, and how to set up the two real locks that make the flow impossible to get around.</p>
+
+<h2 id="why">Why the hook alone is not a lock</h2>
+<ul>
+  <li><code>git push --no-verify</code> skips every pre-push hook. Coding agents use that flag.</li>
+  <li>The hook is a file in the local repository. Whoever can push can also delete or edit it, set <code>core.hooksPath</code> to an empty directory, or push from a fresh clone that has no hook.</li>
+  <li>The records the hook trusts live in the same repository (<code>&lt;git-common-dir&gt;/land/state.db</code>). Whoever can write there can record a handoff. Whoever deletes that file turns the hook off: without it the repository counts as not using git land.</li>
+</ul>
+<p>So the hook stops honest mistakes, quickly and with a clear message. It does not stop anything that wants to get past it. For that, pick one of the <a href="#lock1">two locks</a> below, or both. Keep the hook in either case. <a href="architecture.html#gate">How the gate decides</a> shows the same rules as a diagram.</p>
+
+<h2 id="allows">What the hook allows</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Push</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>A branch to the target remote, recorded as a handoff at that commit, handoff still open</td><td><span class="chip green">allowed</span></td></tr>
+<tr><td>The same branch at any other commit (“the branch moved”)</td><td>blocked</td></tr>
+<tr><td>Any branch without a record, under any local name or refspec</td><td>blocked</td></tr>
+<tr><td>The target branch itself (<code>develop</code>)</td><td>blocked, always</td></tr>
+<tr><td>Deleting a branch or tag</td><td>blocked</td></tr>
+<tr><td>A new tag whose commit is already on the remote (as last fetched)</td><td><span class="chip green">allowed</span></td></tr>
+<tr><td>A tag on a commit that is not on the remote, or moving a tag</td><td>blocked</td></tr>
+<tr><td>Any other ref (<code>refs/notes/*</code>, …)</td><td>blocked</td></tr>
+<tr><td>Anything to another remote</td><td>blocked, unless exempted</td></tr>
+</tbody></table></div>
+<p>“Target remote” is <code>target.remote</code> from <code>.git-land.toml</code>, recognised by name or by URL. A second remote with the same URL, or <code>git push &lt;url&gt;</code>, is the target remote too.</p>
+<p>A remote that is not a road to GitHub (a backup, a personal mirror) is exempted with</p>
+<pre><code>git config --add land.allowRemote backup</code></pre>
+<ul>
+  <li>One bad ref blocks the whole push. Any error while judging (unreadable state, broken config, git-land not found) blocks the push as well.</li>
+  <li>A push that sends nothing (git calls the hook without any ref line) passes.</li>
+  <li>The gate only reads. It never creates or migrates state. If the state is older than the installed git-land, the push is blocked until any ordinary command has migrated it: run <code>git land init</code>.</li>
+</ul>
+
+<h2 id="installed">Where the hook is installed</h2>
+<p><code>git land init</code> prints the file it wrote. Which file that is depends on <code>core.hooksPath</code>:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Hooks directory</th><th>What init does</th></tr></thead>
+<tbody>
+<tr><td><code>&lt;git-common-dir&gt;/hooks</code> (the default), or a <code>core.hooksPath</code> inside the git directory</td><td>Installs. One hook covers every worktree.</td></tr>
+<tr><td>A relative <code>core.hooksPath</code> inside the worktree (<code>.githooks</code>, <code>.husky</code>)</td><td>Installs, for that worktree only. Run init in each worktree, or commit the directory. Doctor warns.</td></tr>
+<tr><td>A <code>core.hooksPath</code> outside the repository (global, or shared between repositories)</td><td>Refuses and writes nothing. The gate is not active.</td></tr>
+</tbody></table></div>
+<p>For the last case there are two ways out. Give the repository its own hooks directory and run init again:</p>
+<pre><code>git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"</code></pre>
+<p>Or add this line to the shared hook yourself, before anything else in it reads the hook's input:</p>
+<pre><code>git-land hook pre-push "$@" || exit 1</code></pre>
+<p>It then runs for every repository that uses that directory. It does nothing in a repository without git land state (<code>&lt;git-common-dir&gt;/land/state.db</code>), and it writes nothing there. git land cannot verify a hook it did not write, so doctor keeps warning and <code>git land go</code> refuses to hand off as long as the gate is only called this way.</p>
+
+<h3 id="counts">What counts as installed</h3>
+<p>One thing: the <code>pre-push</code> file is byte for byte the script this git-land binary writes, and it is executable. A hook that mentions the gate command does not count, whatever it does with it. A script without the executable bit does not count either, because git skips it; init repairs it.</p>
+
+<h2 id="existing">An existing pre-push hook</h2>
+<p><code>git land init</code> never overwrites or edits a pre-push hook it did not write (a team script, a hook manager's shim). It renames it to <code>pre-push.local</code> in the same directory and installs its own script, and says so. On every push the script runs the gate first. If the gate allows the push, it runs <code>pre-push.local</code> with the same arguments and the same input, and the push proceeds only if that exits 0. The input is read once and handed to both, so neither starves the other.</p>
+<p>husky 9 (9.0 and 9.1) finds your hook (<code>.husky/pre-push</code>) by the name its own shim is called under, so the script runs a kept husky shim under the name <code>pre-push</code>.</p>
+<p>If a different <code>pre-push.local</code> already exists, init changes nothing and stops with an error: merge the two hooks into <code>pre-push.local</code>, remove <code>pre-push</code>, run init again.</p>
+<p>A hook manager that rewrites <code>pre-push</code> later (husky, lefthook on install) removes the gate. Doctor reports that, and <code>git land init</code> puts it back (the rewritten hook is the one it already keeps as <code>pre-push.local</code>).</p>
+
+<h2 id="removing">Removing the hook</h2>
+<p>Delete <code>pre-push</code> from the hooks directory. If there is a <code>pre-push.local</code>, rename it back to <code>pre-push</code>. Nothing else was changed.</p>
+<p><code>git land doctor</code> shows whether the gate is installed, outdated, not executable, missing or replaced by another hook.</p>
+
+<h2 id="lock1">Lock 1: agents have no push credentials</h2>
+<p>Only the <code>git land</code> process can push. Strongest option; nothing on GitHub has to change.</p>
+<ol class="steps">
+<li><h3>Create a credential for git land only</h3>
+<p>A credential that can push and open PRs, used by nothing else: a fine-grained personal access token or a GitHub App installation token limited to this repository, with <strong>Contents: read and write</strong> and <strong>Pull requests: read and write</strong>. Add <strong>Workflows: read and write</strong> only if batches may change files under <code>.github/workflows</code>.</p></li>
+
+<li><h3>Give it to the <code>git land run</code> process only</h3>
+<p>For example in the service's environment:</p>
+<pre><code>export GH_TOKEN=github_pat_...   <span class="c"># read by gh</span>
+gh auth setup-git                <span class="c"># makes git use gh's credential for github.com</span></code></pre>
+<p>Run the service under its own user account, or at least with its own <code>HOME</code>, so its <code>gh</code> login and credential helper are not the agents'.</p></li>
+
+<li><h3>Take push access away from the agents' environment</h3>
+<p>Any one of these:</p>
+<ul>
+  <li>no <code>GH_TOKEN</code> / <code>GITHUB_TOKEN</code>, no <code>gh auth login</code>, no credential helper and no SSH key that GitHub accepts for writing; or</li>
+  <li>a <strong>read-only</strong> credential: a deploy key without write access, or a fine-grained token with <strong>Contents: read-only</strong>.</li>
+</ul>
+<p>Check it from an agent's shell. This must fail to authenticate:</p>
+<pre><code>git push --dry-run origin HEAD:refs/heads/lock-test</code></pre></li>
+
+<li><h3>Agents keep full local access</h3>
+<p>They commit in their worktrees and run <code>git land add</code>. They never need the network to hand work over.</p></li>
+</ol>
+<div class="note warn"><span class="label">Trade-off</span><p>The agents' environment has to be set up this way and kept this way. An agent that can read the service's token (same user, same keychain, same <code>HOME</code>) has the token.</p></div>
+
+<h2 id="lock2">Lock 2: a GitHub ruleset</h2>
+<p>GitHub refuses the pushes server-side, whatever happens locally. Needs admin rights on the repository; rulesets on private repositories need a paid plan.</p>
+<p>Use a dedicated identity for git land (a machine user or a GitHub App). Then, under <strong>Settings → Rules → Rulesets</strong>:</p>
+<ol class="steps">
+<li><h3>Ruleset “only git land creates branches”</h3>
+<ul>
+  <li>Target: all branches (<code>~ALL</code>), excluding <code>develop</code>, <code>staging</code> and <code>main</code> (a merged PR is an update of its base branch, and those are covered by the second ruleset).</li>
+  <li>Rules: <strong>Restrict creations</strong>, <strong>Restrict updates</strong>, <strong>Restrict deletions</strong>.</li>
+  <li>Bypass list: the git land identity only (and repository admins, if people must still be able to act by hand).</li>
+</ul>
+<p>Agents share no bypass, so no agent push creates or moves any branch, whether it is <code>agent/*</code>, <code>land/batch-*</code> or anything else. The regular path pushes branches under their own names, which is why this is done with a bypass actor and not with a name pattern.</p></li>
+
+<li><h3>Ruleset “target branches take PRs only”</h3>
+<ul>
+  <li>Target: <code>develop</code>, <code>staging</code>, <code>main</code>.</li>
+  <li>Rules: <strong>Require a pull request before merging</strong>, <strong>Require status checks to pass</strong> (name the jobs of your CI workflow), <strong>Block force pushes</strong>, <strong>Restrict deletions</strong>.</li>
+  <li>No bypass for the git land identity: it merges through PRs like everyone else.</li>
+</ul>
+<p><code>handoff.auto_merge = true</code> does not need this rule, nor “Allow auto-merge”: git land merges an ordinary green pull request itself. The rule makes GitHub insist on it as well.</p></li>
+
+<li><h3>Tags, if they start workflows</h3>
+<p>If tags start workflows in your repository, add a tag ruleset with <strong>Restrict creations</strong> as well.</p></li>
+</ol>
+<p>Check it from an agent's shell. GitHub must reject this (“push declined due to repository rule violations”):</p>
+<pre><code>git push --no-verify origin HEAD:refs/heads/agent/lock-test</code></pre>
+<div class="note warn"><span class="label">Trade-off</span><p>Depends on the plan and on admin permissions; people who push by hand need a bypass or have to go through git land too.</p></div>
+
+<h2 id="both">Both</h2>
+<p>Lock 1 keeps agents from pushing at all; lock 2 covers the day a token leaks into an agent's environment. With either lock in place, the hook remains what tells an agent, in one line and without a round trip to GitHub, what to do instead.</p>
+
+<h2 id="triggers">Workflow triggers</h2>
+<p>The locks stop extra pushes. Extra runs are a different matter: a workflow with <code>on: push</code> for every branch plus <code>on: pull_request</code> runs twice for each batch. <code>git land doctor</code> reads the workflow files and warns about that. The usual fix:</p>
+<pre><code>on:
+  pull_request:
+  push:
+    branches: [develop, staging, main]</code></pre>
+
+<div class="next"><a href="architecture.html">← Architecture & hooks</a><a href="limitations.html">Status & known limits →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

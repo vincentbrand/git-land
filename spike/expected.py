@@ -2,7 +2,7 @@
 """Writes tests/fixtures/act/<fixture>/expected.json from the table below.
 
 The table is the spike's reading of each recorded run, following the rule
-table in docs/act-findings.md. Schema of expected.json:
+table in notes/act-findings.md. Schema of expected.json:
 
   scenario      fixture name
   kind          "run" (classifiable) | "list" | "validate" | "version" | "graph"

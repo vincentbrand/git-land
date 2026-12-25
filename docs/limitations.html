@@ -29,6 +29,7 @@
 <h4>Reference</h4><ul>
 <li><a href="configuration.html">Configuration</a></li>
 <li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="locks.html">Push gate & locks</a></li>
 <li><a href="limitations.html" class="current" aria-current="page">Status & known limits</a></li>
 <li><ul class="toc">
 <li><a href="#verified">What was verified, and how</a></li>
@@ -55,7 +56,7 @@
 <tr><td>Triggers, assembly, conflict drop, bisect, <code>go</code>, <code>go --dry-run</code></td><td><span class="chip green">run for real</span> including a merge conflict and a fails-only-in-combination branch</td></tr>
 <tr><td>Push gate</td><td><span class="chip green">run for real</span> a direct push is refused; git land's own pushes pass</td></tr>
 <tr><td>Runner (<code>run --once</code>), log, pickup</td><td><span class="chip green">run for real</span></td></tr>
-<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>retry</code>, <code>split</code>, <code>auto_merge</code>, drift demotion, the runner</td><td><span class="chip green">run for real</span> on github.com, in a public repository with GitHub's runners and a private one with Ubicloud's. See <code>docs/e2e-results.md</code>.</td></tr>
+<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>retry</code>, <code>split</code>, <code>auto_merge</code>, drift demotion, the runner</td><td><span class="chip green">run for real</span> on github.com, in a public repository with GitHub's runners and a private one with Ubicloud's. See <code>notes/e2e-results.md</code>.</td></tr>
 <tr><td><code>skips</code> and <code>report</code> output</td><td><span class="chip green">run for real</span> on the demo data; the skip list and drift tables were empty</td></tr>
 <tr><td><code>run --install</code>, a learned skip</td><td><span class="chip grey">from the code</span> described from the source and its tests, not executed for this manual</td></tr>
 </tbody></table></div>
@@ -147,7 +148,7 @@
   <div class="card red"><h3>Probably not</h3><p>The important jobs need macOS or Windows runners.</p><p>CI depends on cloud logins (OIDC) or live services.</p><p>Few pull requests a day: there is little to bundle.</p><p>Nobody can keep a machine with Docker running for it.</p></div>
 </div>
 
-<div class="next"><a href="architecture.html">← Architecture & hooks</a><a href="glossary.html">Glossary →</a></div>
+<div class="next"><a href="locks.html">← Push gate & locks</a><a href="glossary.html">Glossary →</a></div>
 </main>
 </div>
 <footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>

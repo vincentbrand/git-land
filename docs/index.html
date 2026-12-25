@@ -37,6 +37,7 @@
 <h4>Reference</h4><ul>
 <li><a href="configuration.html">Configuration</a></li>
 <li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="locks.html">Push gate & locks</a></li>
 <li><a href="limitations.html">Status & known limits</a></li>
 <li><a href="glossary.html">Glossary</a></li>
 </ul>
@@ -178,7 +179,7 @@
   <li><strong>Not a replacement for GitHub's CI.</strong> GitHub's run stays the final word. git land only reduces how often it runs.</li>
   <li><strong>Not a fix for <code>act</code>.</strong> When the local imitation cannot do something, the tool says “unknown” and moves on. It never works around it.</li>
   <li><strong>Not tied to a programming language.</strong> It runs whatever your workflow files say. PHP, Rust, Python, Node: it does not look.</li>
-  <li><strong>Not a security lock.</strong> The push gate stops honest mistakes. Anyone who types <code>git push --no-verify</code> walks past it. Real enforcement needs one of the <a href="architecture.html#locks">two locks</a>.</li>
+  <li><strong>Not a security lock.</strong> The push gate stops honest mistakes. Anyone who types <code>git push --no-verify</code> walks past it. Real enforcement needs one of the <a href="locks.html#lock1">two locks</a>.</li>
   <li><strong>Not a change to your branch model.</strong> <code>develop</code> → <code>staging</code> → <code>main</code> stays as it is. Batches are meant to land in <code>develop</code>.</li>
 </ul>
 

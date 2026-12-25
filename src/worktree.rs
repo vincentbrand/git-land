@@ -15,7 +15,7 @@
 //! In a linked worktree `.git` is a file that points at a host path. `act`
 //! copies the directory into a container, where that path does not exist,
 //! and every `git` command of a job fails with `fatal: not a git
-//! repository` (docs/act-findings.md, fixture `git-in-detached-worktree`).
+//! repository` (notes/act-findings.md, fixture `git-in-detached-worktree`).
 //! A scratch checkout is therefore a complete repository of its own:
 //!
 //! - its own `.git` directory with all objects (hard links to the user's

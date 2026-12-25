@@ -8,7 +8,7 @@ the "remote" is a bare repository on disk. Nothing here pushes to a network.
 |---|---|
 | `create-demo-repo.sh` | Builds the demo repo and all prepared branches from scratch |
 | `verify-demo-repo.sh` | Asserts the design holds, without `git land`, `act` or Docker |
-| `e2e-local.sh` | Plan 07's end-to-end runs with real `act`, real Docker and the `gh` stand-in; results in `docs/e2e-results.md` |
+| `e2e-local.sh` | Plan 07's end-to-end runs with real `act`, real Docker and the `gh` stand-in; results in `notes/e2e-results.md` |
 | `README.md` | This file, including the observed behaviour of real `act` |
 
 ## Create, verify, regenerate
@@ -171,7 +171,7 @@ demo/e2e-local.sh --only 5 /path/to/scratch    # one section
 
 It generates one demo repo per scenario below the scratch directory, prints
 one `PASS`/`FAIL` line per expectation and stops at the first `FAIL`. What it
-found is written down in `docs/e2e-results.md`.
+found is written down in `notes/e2e-results.md`.
 
 By hand:
 

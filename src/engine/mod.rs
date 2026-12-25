@@ -9,7 +9,7 @@
 //! - [`runner`]: one `act` invocation for all jobs, with timeout, log and
 //!   the machine-wide lock.
 //! - [`classify`]: turns `act --json` output into a status per job, by the
-//!   rule table of `docs/act-findings.md` (data in `rules.json`).
+//!   rule table of `notes/act-findings.md` (data in `rules.json`).
 //! - [`cache`]: the result store.
 //! - [`reason`]: the machine-readable reason categories.
 //! - [`containers`]: finding and removing containers a stopped run left.

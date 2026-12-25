@@ -1,5 +1,5 @@
 //! The classifier: `act --json` output plus the planned jobs in, one
-//! status per job out. Rules R1–R7 and J1–J10 of `docs/act-findings.md`.
+//! status per job out. Rules R1–R7 and J1–J10 of `notes/act-findings.md`.
 //!
 //! **Unknown is the default.** A job is green only when every one of its
 //! legs has exactly one `jobResult: success` line (not a dry run), nothing
