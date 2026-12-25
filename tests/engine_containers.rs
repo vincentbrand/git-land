@@ -240,7 +240,7 @@ fn a_run_that_left_nothing_removes_nothing() {
     assert!(
         setup
             .check_log()
-            .contains("# containers: no container was left (4 passes)"),
+            .contains("# containers: no container was left (12 passes)"),
         "{}",
         setup.check_log()
     );
