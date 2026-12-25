@@ -25,20 +25,16 @@ fn starts_on_develop_with_one_deterministic_commit() {
 #[test]
 fn does_not_see_the_users_git_config() {
     let repo = TestRepo::new();
-    let run = repo.try_git_in(repo.path(), &["config", "--global", "--list"]);
-    assert_eq!(
-        run.stdout.trim(),
-        "",
-        "global config leaked: {}",
-        run.stdout
-    );
-    let run = repo.try_git_in(repo.path(), &["config", "--system", "--list"]);
-    assert_eq!(
-        run.stdout.trim(),
-        "",
-        "system config leaked: {}",
-        run.stdout
-    );
+    // The settings git really uses. `git config --system --list` would read
+    // the system file even with GIT_CONFIG_NOSYSTEM set.
+    let settings = repo.git(&["config", "--list", "--show-scope"]);
+    assert!(settings.contains("local\t"), "{settings}");
+    for line in settings.lines() {
+        assert!(
+            !line.starts_with("global\t") && !line.starts_with("system\t"),
+            "user or system config leaked: {line}"
+        );
+    }
 }
 
 #[test]
