@@ -417,6 +417,9 @@ impl Shared<'_> {
     }
 
     /// Reserve one check from the budget.
+    // Newer Rust renames `fetch_update` to `try_update`, which the minimum
+    // supported version (`rust-version` in Cargo.toml) does not have.
+    #[allow(deprecated)]
     fn reserve(&self) -> bool {
         self.budget
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
