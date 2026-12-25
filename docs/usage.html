@@ -214,7 +214,7 @@ next:          fix the failure, commit to agent/broken-test and run `git land ad
 <tr><td><code>infra-docker-unavailable</code>, <code>infra-image-pull-failed</code>, <code>timeout</code>, <code>act-not-runnable</code></td><td>Your machine had a problem: Docker down, image missing, run took too long, <code>act</code> not found</td><td>Yes: fix the machine, then <code>remove</code> and <code>add</code> again. These are never cached.</td></tr>
 <tr><td><code>unrecognised-output</code></td><td><code>act</code> printed something the tool does not understand</td><td>Look at the log. Often a newer <code>act</code> version.</td></tr>
 </tbody></table></div>
-<p>The full list has 38 codes; it is in <code>src/engine/reason.rs</code>. Codes never change meaning.</p>
+<p>The full list has 39 codes; it is in <code>src/engine/reason.rs</code>. Codes never change meaning.</p>
 <h3>What happens to an unknown branch</h3>
 <p>It is pushed under its own name and gets an ordinary pull request with the label <code>land:unverified-locally</code>, so GitHub judges it. Its state becomes <code>regular</code>, and <code>landed</code> once that pull request is merged. If GitHub says red, the pull request stays open and <code>git land status</code> shows it; commit a fix and <code>git land add</code> again, and the same pull request is updated.</p>
 <p>One exception: an unknown that is the machine's fault (Docker down, image missing, timeout) is <em>not</em> sent. Sending it would turn a local outage into paid runs. It is tried again locally twice, five minutes apart, and then held with a reason that says how to release it.</p>

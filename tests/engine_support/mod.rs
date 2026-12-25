@@ -29,6 +29,7 @@ pub fn settings() -> Settings {
         vars_file: None,
         pass_github_token: false,
         if_skipped: IfSkipped::Unknown,
+        not_local: Vec::new(),
         pull: false,
         actrc_problem: None,
         user_actrc: String::new(),

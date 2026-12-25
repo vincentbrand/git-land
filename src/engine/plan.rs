@@ -45,6 +45,8 @@ pub struct Settings {
     pub vars_file: Option<PathBuf>,
     pub pass_github_token: bool,
     pub if_skipped: IfSkipped,
+    /// `act.not_local`: job keys (`ci.yml/test`) or plain job ids.
+    pub not_local: Vec<String>,
     pub pull: bool,
     /// An actrc line that could change which jobs run or what they see.
     pub actrc_problem: Option<String>,
@@ -126,6 +128,7 @@ impl Settings {
             vars_file,
             pass_github_token: act.pass_github_token,
             if_skipped: act.if_skipped,
+            not_local: act.not_local.clone(),
             pull: act.pull,
             actrc_problem,
             user_actrc,
@@ -633,6 +636,17 @@ fn plan_job(
         own_flagged: true,
         reads_history: job.steps.history.is_some(),
     };
+    if settings
+        .not_local
+        .iter()
+        .any(|listed| *listed == planned.key || *listed == planned.id)
+    {
+        planned.preflight = Some(Reason::new(
+            reason::NOT_LOCAL,
+            "listed in act.not_local: only GitHub judges this job",
+        ));
+        return planned;
+    }
     let Some(uses) = &job.uses else {
         return planned;
     };
@@ -1154,6 +1168,7 @@ pub(crate) mod tests {
             vars_file: None,
             pass_github_token: false,
             if_skipped: IfSkipped::Unknown,
+            not_local: Vec::new(),
             pull: false,
             actrc_problem: None,
             user_actrc: String::new(),

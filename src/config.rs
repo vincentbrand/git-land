@@ -74,6 +74,9 @@ pub struct Act {
     pub vars_file: String,
     /// What a job that did not run because of its own `if:` counts as.
     pub if_skipped: IfSkipped,
+    /// Jobs never judged locally (`ci.yml/test`, or `test` in every file):
+    /// their verdict is unknown whatever act says.
+    pub not_local: Vec<String>,
     /// Runner label → image (`act -P`). Empty: the `-P` entries of the
     /// repo's `.actrc` and the user's actrc are used.
     pub platforms: std::collections::BTreeMap<String, String>,
@@ -181,6 +184,7 @@ impl Default for Act {
             secrets_file: String::new(),
             vars_file: String::new(),
             if_skipped: IfSkipped::Unknown,
+            not_local: Vec::new(),
             platforms: std::collections::BTreeMap::new(),
         }
     }
@@ -269,6 +273,7 @@ pass_github_token = false           # true: jobs get your real `gh` token, as pl
 secrets_file = ""                   # NAME=value file for act --secret-file; set it in config.local.toml
 vars_file = ""                      # the same for repository variables (act --var-file)
 if_skipped = "unknown"              # or "not-applicable": a job skipped by its own `if:` does not count
+not_local = []                      # jobs only GitHub can judge, e.g. ["ci.yml/e2e"]: always unknown here, never red
 
 # Runner label -> image. Without entries the -P lines of .actrc are used; a
 # job whose runs-on label has no image is unknown, never run on a substitute.
@@ -301,7 +306,7 @@ skip_after = 2                      # same unknown reason this often: stop tryin
 skip_retry_days = 14
 drift_limit = 2                     # local green / GitHub red this often: job no longer trusted
 drift_window_days = 30
-red_sample_rate = 0.0               # share of local reds sent to GitHub to catch false reds
+red_sample_rate = 0.0               # reserved, no effect yet: share of local reds sent to GitHub
 
 [report]
 price_per_minute = 0.006            # runner price used for the savings estimate

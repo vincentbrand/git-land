@@ -99,6 +99,7 @@
 <tr><td><code>secrets_file</code></td><td><code>""</code></td><td>A file of <code>NAME=value</code> lines with secrets for the jobs. Belongs in the local file. <code>~/</code> works.</td></tr>
 <tr><td><code>vars_file</code></td><td><code>""</code></td><td>The same for repository variables (<code>vars.NAME</code> in workflows).</td></tr>
 <tr><td><code>if_skipped</code></td><td><code>"unknown"</code></td><td>What a job counts as when its own <code>if:</code> switched it off. <a href="#if-skipped">The most important choice on this page.</a></td></tr>
+<tr><td><code>not_local</code></td><td><code>[]</code></td><td>Jobs only GitHub can judge, as <code>"ci.yml/e2e"</code> or just <code>"e2e"</code>. Always unknown here (<code>not-local</code>), never red. <a href="#not-local">When you need this.</a></td></tr>
 <tr><td><code>[act.platforms]</code></td><td>empty</td><td>Runner label → Docker image. Empty means the <code>-P</code> lines of <code>.actrc</code> are used. No mapping anywhere means every job is unknown.</td></tr>
 </tbody></table></div>
 
@@ -109,6 +110,16 @@
   <div class="card green"><h3><code>"not-applicable"</code></h3><p>“Its own condition is false, so it does not apply to this change.” The job is left out of the verdict.</p><p><strong>Useful, with one assumption:</strong> that the condition evaluates the same way on GitHub. The tool only accepts this with positive proof from <code>act</code> that it evaluated the condition to false.</p></div>
 </div>
 <p>On the project's own demo repository the default leaves <strong>not one</strong> of the ten prepared branches green (nine unknown, one red); with <code>"not-applicable"</code> the eight that should pass are green. Expect to need this setting on most real projects. The risk you accept: a condition that depends on something <code>act</code> fakes (the event payload, for example) might be true on GitHub and false locally. GitHub's final run still catches that; you just lose the early warning for that job.</p>
+
+<h3 id="not-local"><code>not_local</code>: jobs that fail here and pass on GitHub</h3>
+<p>Some jobs cannot work under <code>act</code> although nothing in the workflow file shows it. The common case: tests that start their own containers (<code>docker run</code>, Testcontainers) and connect to <code>127.0.0.1</code>. On a GitHub runner that reaches the container; from inside a job container on Docker Desktop it does not. The tests fail, and git land reports an honest but useless red that holds every branch.</p>
+<p>Run <code>git land check</code> on your target branch first. If a job is red there while GitHub is green, list it:</p>
+<pre><code>[act]
+not_local = ["ci.yml/integration"]
+
+[batch]
+unknown_joins_batch = true    <span class="c"># otherwise every branch goes to GitHub on its own</span></code></pre>
+<p>The job's result is ignored locally, the pull request lists it as not verified locally, and GitHub's run of the batch decides.</p>
 
 <h3 id="machine-lock"><code>machine_lock</code>: why only one run at a time</h3>
 <p><code>act</code> names its Docker containers after the workflow name and the job name, and nothing else. Two checks of a workflow called “CI”, started at the same time, get containers with the <em>same name</em>, even when they belong to different repositories. In the project's experiments the second run deleted the first run's container. The first run then looked like a failed test, and the second could in principle have tested the other branch's files while reporting success.</p>
@@ -171,7 +182,7 @@
 <tr><td><code>skip_retry_days</code></td><td><code>14</code></td><td>Try a skipped job again after this many days. <code>0</code>: never by time (a changed workflow file or a new <code>act</code> still triggers a retry).</td></tr>
 <tr><td><code>drift_limit</code></td><td><code>2</code></td><td>Green locally but red on GitHub this many times: the job's local result is no longer trusted.</td></tr>
 <tr><td><code>drift_window_days</code></td><td><code>30</code></td><td>The period in which those disagreements are counted. <code>0</code>: no window, every one counts. A demotion never lapses by itself; clear it with <code>git land skips clear</code>.</td></tr>
-<tr><td><code>red_sample_rate</code></td><td><code>0.0</code></td><td>Share (0.0 to 1.0) of locally red branches sent to GitHub anyway, to catch false reds. Costs a run each.</td></tr>
+<tr><td><code>red_sample_rate</code></td><td><code>0.0</code></td><td>Reserved, no effect yet: the share of locally red branches to send to GitHub anyway, to catch false reds. For a job you know is wrongly red, use <a href="#not-local"><code>not_local</code></a>.</td></tr>
 </tbody></table></div>
 
 <h2 id="report"><code>[report]</code> Savings estimate</h2>

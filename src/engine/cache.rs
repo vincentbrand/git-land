@@ -235,6 +235,7 @@ pub fn key(ctx: &Context, tree: &str, act_version: &str) -> Result<Option<String
             "pull": act.pull,
             "pass_github_token": act.pass_github_token,
             "if_skipped": act.if_skipped.as_str(),
+            "not_local": act.not_local,
             "secrets_file": file_identity(ctx, &act.secrets_file)?,
             "vars_file": file_identity(ctx, &act.vars_file)?,
             "user_actrc": plan::user_actrc_text()?,

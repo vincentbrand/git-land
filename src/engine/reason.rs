@@ -72,6 +72,8 @@ pub const ACT_LIMITATION: &str = "act-limitation";
 /// The job reads `github.*` context that is not the same locally as on
 /// GitHub in a place where it decides what runs.
 pub const UNTRUSTED_CONTEXT: &str = "untrusted-context";
+/// Listed in `act.not_local`.
+pub const NOT_LOCAL: &str = "not-local";
 /// On a green job: an earlier run of the same tree was red here. The
 /// result is real but is not kept (see `cache`).
 pub const FLAKY: &str = "flaky";
@@ -127,6 +129,7 @@ pub const ALL: &[Category] = &[
     odd(FAILURE_UNCLASSIFIED),
     det(ACT_LIMITATION),
     det(UNTRUSTED_CONTEXT),
+    det(NOT_LOCAL),
     odd(FLAKY),
     odd(STEP_TIMEOUT),
     // infrastructure

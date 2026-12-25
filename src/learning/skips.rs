@@ -114,6 +114,7 @@ pub(crate) const PREFLIGHT_REASONS: &[&str] = &[
     reason::UNSUPPORTED_ACTRC,
     // Decided from the workflow text without starting act.
     reason::UNTRUSTED_CONTEXT,
+    reason::NOT_LOCAL,
 ];
 
 /// Unknown reasons that say nothing about the job itself: a skipped job,
