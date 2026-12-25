@@ -121,6 +121,11 @@ not_local = ["ci.yml/integration"]
 unknown_joins_batch = true    <span class="c"># otherwise every branch goes to GitHub on its own</span></code></pre>
 <p>The job's result is ignored locally, the pull request lists it as not verified locally, and GitHub's run of the batch decides.</p>
 
+<h3 id="architecture">A Mac with Apple silicon runs arm64</h3>
+<p>There, jobs run on arm64 Linux by default, while GitHub's standard runners and Ubicloud's <code>ubicloud-standard-*</code> are x64. A package that exists for x64 only makes the job red here and green there. Put this line in the repository's <code>.actrc</code> to run x64 images instead (Docker emulates the processor, which is slower), and pull the image for that platform once:</p>
+<pre><code>--container-architecture linux/amd64      <span class="c"># .actrc</span>
+docker pull --platform linux/amd64 catthehacker/ubuntu:act-24.04</code></pre>
+
 <h3 id="machine-lock"><code>machine_lock</code>: why only one run at a time</h3>
 <p><code>act</code> names its Docker containers after the workflow name and the job name, and nothing else. Two checks of a workflow called “CI”, started at the same time, get containers with the <em>same name</em>, even when they belong to different repositories. In the project's experiments the second run deleted the first run's container. The first run then looked like a failed test, and the second could in principle have tested the other branch's files while reporting success.</p>
 <p>Nothing in <code>act</code>'s output reveals this, so git land prevents it: with the lock on, checks on one computer take turns. Jobs <em>within</em> one check still run in parallel. Turn the lock off only if you are certain that no two checks on the machine can share a workflow and job name.</p>
