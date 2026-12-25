@@ -287,6 +287,7 @@ exit 1</code></pre>
     -P ubuntu-latest=&lt;image&gt;            <span class="c"># one per configured label</span>
     -s GITHUB_TOKEN=                    <span class="c"># blank, unless pass_github_token is on</span>
     --env-file /dev/null --no-recurse   <span class="c"># no committed .env, no workflows in subfolders: GitHub ignores both</span>
+    --env RUNNER_TOOL_CACHE=…           <span class="c"># act shares installed tools between all jobs; not here</span>
     -e .git/land/events/&lt;id&gt;.json       <span class="c"># a made-up pull request aimed at your target branch</span>
     --action-cache-path … --cache-server-path … \
     --artifact-server-path … --artifact-server-port &lt;free port&gt;</code></pre>

@@ -94,6 +94,15 @@ pub fn event_payload(settings: &Settings) -> String {
     payload.to_string()
 }
 
+/// Where `setup-python`, `setup-node` and the like put what they install.
+///
+/// act mounts one volume for it (`act-toolcache`) into every job of every
+/// repository, and leaves it there. A package one job installs with pip or
+/// `npm i -g` is then simply there for the next one, which is green without
+/// having asked for it; two jobs that install at the same time break each
+/// other. This path is not a mount: it belongs to the job's container.
+const TOOL_CACHE: &str = "/opt/git-land/toolcache";
+
 /// The arguments after the binary. No secret value is ever part of them.
 pub fn act_args(
     settings: &Settings,
@@ -115,6 +124,11 @@ pub fn act_args(
         "/dev/null".into(),
         "--no-recurse".into(),
     ];
+    // The second name is the one setup-python prefers.
+    for name in ["RUNNER_TOOL_CACHE", "AGENT_TOOLSDIRECTORY"] {
+        args.push("--env".into());
+        args.push(format!("{name}={TOOL_CACHE}").into());
+    }
     // The whole map, not only the config's part: what act reads from an
     // actrc and what preflight believes must never differ.
     for (label, image) in &settings.platforms {
@@ -648,6 +662,10 @@ mod tests {
                 "--env-file",
                 "/dev/null",
                 "--no-recurse",
+                "--env",
+                "RUNNER_TOOL_CACHE=/opt/git-land/toolcache",
+                "--env",
+                "AGENT_TOOLSDIRECTORY=/opt/git-land/toolcache",
                 "-P",
                 "ubuntu-latest=node:22",
                 "-s",

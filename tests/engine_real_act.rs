@@ -829,3 +829,38 @@ fn real_act_does_not_load_a_committed_env_file() {
     let (_, result) = real.check(&[]);
     assert_eq!(summary(&result, "ci.yml/t"), pair("green", "passed"));
 }
+
+/// What one job installs into the tool cache is not there for the next.
+/// act shares it between all jobs of all repositories on the machine.
+#[test]
+#[ignore = "needs act and Docker"]
+fn real_act_jobs_do_not_share_installed_packages() {
+    if !have_git_image() {
+        return;
+    }
+    let job = |id: &str, more: &str, script: &str| {
+        format!("  {id}:\n{more}    runs-on: ubuntu-latest\n    container: {GIT_IMAGE}\n    steps:\n      - uses: actions/setup-python@v5\n        with: {{python-version: \"3.12\"}}\n      - run: {script}\n")
+    };
+    let workflow = format!(
+        "name: {{name}}\non: [pull_request]\njobs:\n{}{}",
+        job(
+            "installs",
+            "",
+            "python -m pip install -q six && python -c 'import six'"
+        ),
+        job("forgot", "    needs: installs\n", "python -c 'import six'"),
+    );
+    let real = Real::new("tool cache", &workflow, "");
+    let (_, result) = real.check(&[]);
+    let log = real.log(&result);
+    assert_eq!(
+        summary(&result, "ci.yml/installs"),
+        pair("green", "passed"),
+        "{log}"
+    );
+    assert_eq!(
+        summary(&result, "ci.yml/forgot"),
+        pair("red", "step-failed"),
+        "{log}"
+    );
+}
