@@ -37,7 +37,7 @@ VERSION = "gh version 2.106.0 (stand-in for git-land tests)"
 ZERO_TIME = "0001-01-01T00:00:00Z"
 
 PR_FIELDS = [
-    "autoMergeRequest", "baseRefName", "body", "closed", "closedAt",
+    "author", "autoMergeRequest", "baseRefName", "body", "closed", "closedAt",
     "createdAt", "headRefName", "headRefOid", "id", "isCrossRepository", "isDraft", "labels",
     "mergeCommit", "mergedAt", "number", "state", "title", "updatedAt", "url",
 ]
@@ -456,6 +456,7 @@ def rollup(checks):
 
 def pr_view(pr, fields):
     values = {
+        "author": {"login": pr.get("author", "land-bot"), "is_bot": False},
         "autoMergeRequest": {"mergeMethod": "MERGE"} if pr.get("auto_merge") else None,
         "baseRefName": pr["base"],
         "body": pr["body"],

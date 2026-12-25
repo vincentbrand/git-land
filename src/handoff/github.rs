@@ -78,6 +78,40 @@ pub enum GhError {
     Git(#[from] GitError),
 }
 
+impl GhError {
+    /// True when GitHub answered and said no. A rate limit, a server
+    /// error, a timeout or no network says nothing about what was asked,
+    /// and neither does an error nobody here knows.
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            // "Reported success but is not merged": GitHub took the
+            // request and did something else with it (a merge queue).
+            GhError::Parse { .. } => true,
+            GhError::Failed { stderr, .. } => {
+                let text = stderr.to_lowercase();
+                let passing = [
+                    "rate limit",
+                    "http 429",
+                    "http 5",
+                    "something went wrong",
+                    "timeout",
+                    "timed out",
+                    "temporarily unavailable",
+                    "error connecting to",
+                    "connection re",
+                    "no such host",
+                    "network is unreachable",
+                    "unexpected eof",
+                ];
+                let refused = ["graphql: ", "http 4", "not mergeable", "merge queue"];
+                !passing.iter().any(|sign| text.contains(sign))
+                    && refused.iter().any(|sign| text.contains(sign))
+            }
+            _ => false,
+        }
+    }
+}
+
 impl From<GhError> for Error {
     fn from(err: GhError) -> Error {
         match err {
@@ -131,6 +165,10 @@ pub struct PullRequest {
     pub cross_repository: bool,
     /// The merge commit, once merged.
     pub merge_commit: Option<String>,
+    /// The PR's text, which holds the mark of who opened it.
+    pub body: String,
+    /// Login of the user who opened it, when GitHub said.
+    pub author: Option<String>,
 }
 
 /// A pull request to open.
@@ -482,7 +520,8 @@ pub struct AuthStatus {
 }
 
 const PR_FIELDS: &str =
-    "number,url,state,title,headRefName,headRefOid,isCrossRepository,baseRefName,mergeCommit,mergedAt";
+    "number,url,state,title,headRefName,headRefOid,isCrossRepository,baseRefName,mergeCommit,mergedAt,\
+     body,author";
 const CHECK_FIELDS: &str = "name,state,bucket,workflow,event,link,startedAt,completedAt";
 
 #[derive(Deserialize)]
@@ -496,11 +535,21 @@ struct RawPr {
     head_ref_name: String,
     #[serde(default)]
     head_ref_oid: Option<String>,
-    #[serde(default)]
+    /// Required: without it a PR from a fork would pass for one of ours.
     is_cross_repository: bool,
     base_ref_name: String,
     #[serde(default)]
+    body: String,
+    #[serde(default)]
+    author: Option<RawAuthor>,
+    #[serde(default)]
     merge_commit: Option<RawOid>,
+}
+
+#[derive(Deserialize)]
+struct RawAuthor {
+    #[serde(default)]
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -551,6 +600,11 @@ impl RawPr {
             head_sha: self.head_ref_oid.filter(|sha| !sha.is_empty()),
             base: self.base_ref_name,
             cross_repository: self.is_cross_repository,
+            body: self.body,
+            author: self
+                .author
+                .map(|author| author.login)
+                .filter(|login| !login.is_empty()),
             merge_commit: self
                 .merge_commit
                 .and_then(|commit| commit.oid)
@@ -1141,6 +1195,8 @@ impl GitHub {
                 base: new.base.clone(),
                 cross_repository: false,
                 merge_commit: None,
+                body: new.body.clone(),
+                author: None,
             }),
             // Created, but gh did not print a URL we understand: look it up.
             _ => self
@@ -1503,6 +1559,47 @@ mod tests {
         for status in [Pending, Success, Failure, Skipped, Cancelled] {
             assert_eq!(CheckStatus::parse(status.as_str()), Some(status));
         }
+    }
+
+    #[test]
+    fn only_an_answer_from_github_is_a_refusal() {
+        let failed = |stderr: &str| GhError::Failed {
+            command: "pr merge".to_string(),
+            code: Some(1),
+            stderr: stderr.to_string(),
+        };
+        for text in [
+            "X Pull request acme/widgets#5 is not mergeable: the base branch policy prohibits the merge.",
+            "GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)",
+            "GraphQL: Changes must be made through the merge queue",
+            "HTTP 403: Resource not accessible by integration",
+        ] {
+            assert!(failed(text).is_refusal(), "{text}");
+        }
+        for text in [
+            "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+            "GraphQL: API rate limit already exceeded for user ID 1",
+            "HTTP 403: You have exceeded a secondary rate limit",
+            "GraphQL: Something went wrong while executing your query.",
+            "Post \"https://api.github.com/graphql\": dial tcp: lookup api.github.com: no such host",
+            "error connecting to api.github.com\ncheck your internet connection",
+            "net/http: TLS handshake timeout",
+            "read tcp 10.0.0.1:1->140.82.0.1:443: read: connection reset by peer",
+            "",
+        ] {
+            assert!(!failed(text).is_refusal(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_does_not_say_whether_a_pr_is_from_a_fork_is_an_error() {
+        let pr = r#"{"number": 1, "url": "u", "state": "OPEN", "headRefName": "x", "baseRefName": "develop""#;
+        assert!(GitHub::parse::<RawPr>("pr view", &format!("{pr}}}")).is_err());
+        assert!(GitHub::parse::<RawPr>(
+            "pr view",
+            &format!("{pr}, \"isCrossRepository\": false}}")
+        )
+        .is_ok());
     }
 
     #[test]

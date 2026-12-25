@@ -1487,7 +1487,7 @@ fn a_failed_merge_is_tried_again_by_the_next_step() {
         value["handoff"]["warnings"][0]
             .as_str()
             .unwrap()
-            .contains("is green but could not be merged (attempt 1 of 3)"),
+            .contains("is green and the merge got no answer from GitHub; it is tried again"),
         "{value}"
     );
     assert_eq!(land.batch(1)["state"], "handed-off");

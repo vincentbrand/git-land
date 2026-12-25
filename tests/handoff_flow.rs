@@ -74,7 +74,11 @@ fn a_batch_goes_from_record_to_merged_with_one_push_and_one_pr() {
     assert_eq!(again, handoff);
     assert_eq!(gh.count(&["pr", "create"]), 1);
     assert_eq!(gh.prs().len(), 1);
-    assert_eq!(gh.prs()[0]["body"], "generated body\n");
+    let body = gh.prs()[0]["body"].as_str().unwrap().to_string();
+    assert!(
+        body.starts_with("generated body\n<!-- git-land:pr:"),
+        "{body}"
+    );
 
     let expected = [ExpectedCheck::new("check")];
     assert_eq!(

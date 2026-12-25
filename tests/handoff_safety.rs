@@ -8,7 +8,7 @@ mod orchestrate_support;
 
 use git_land::engine::Verdict;
 use git_land::handoff::orchestrate::EXPECT_LOCAL_JOBS_SECONDS;
-use orchestrate_support::{job, script, Land, Opts, NOW, UNKNOWN};
+use orchestrate_support::{job, script, Land, Opts, NOW, RED, UNKNOWN};
 use serde_json::{json, Value};
 
 const AUTO: &str = "auto_merge = true";
@@ -346,23 +346,91 @@ fn a_batch_a_trigger_assembled_meanwhile_is_not_sent_and_is_built_again() {
     assert_eq!(report["landed"], json!(["agent/b"]), "{report}");
 }
 
+/// GitHub is green on the batches with these ids and still checks every
+/// other one.
+fn green_on(land: &Land, ids: &[i64]) {
+    let mut rules: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"head": format!("land/batch-{id}"), "checks": [{"test": "SUCCESS"}]}))
+        .collect();
+    rules.push(json!({"head": "*", "checks": [{"test": "IN_PROGRESS"}]}));
+    land.gh
+        .script(script(&land.origin, json!({"rules": rules})));
+}
+
 #[test]
-fn a_green_batch_whose_target_moved_is_not_merged_and_retry_builds_it_again() {
+fn a_green_batch_whose_target_moved_is_built_again_and_lands() {
     let land = auto_merging();
     answers(&land, json!({"test": "IN_PROGRESS"}));
     land.pooled(&["a"]);
     land.land(&["go"]).assert_success();
     let develop = land.target_gains(&[("theirs.txt", "theirs\n")]);
-    answers(&land, json!({"test": "SUCCESS"}));
+    green_on(&land, &[1]);
 
-    let report = land.step();
-    assert_eq!(outcomes(&report), ["green"], "{report}");
-    let first = assert_warns(&report, "develop has moved since the batch was built");
-    assert!(first.contains("git land retry 1"), "{first}");
-    assert_eq!(assert_warns(&land.step(), "develop has moved"), first);
+    // Never merged as it is; the new batch is on GitHub in the same step.
+    let run = land.land(&["go"]);
+    assert!(
+        run.stdout
+            .contains("batch 1: it was green on GitHub, but develop had moved")
+            && run.stdout.contains("time 1 of at most 3 in a row"),
+        "{}",
+        run.stdout
+    );
     assert_eq!(merges(&land), 0);
     assert_eq!(land.remote_sha("develop").unwrap(), develop);
-    let batch = land.batch(1);
+    let old = land.batch(1);
+    assert_eq!(old["state"], "discarded");
+    assert!(
+        old["note"].as_str().unwrap().contains("develop had moved"),
+        "{old}"
+    );
+    assert_eq!(land.pr(1)["state"], "CLOSED");
+    assert_eq!(land.batch(2)["state"], "handed-off");
+    assert_eq!(land.batch(2)["base_commit"], develop.as_str());
+    assert_eq!(land.entry("agent/a")["batch_id"], 2);
+    green_on(&land, &[2]);
+    assert_eq!(land.step()["landed"], json!(["agent/a"]));
+}
+
+#[test]
+fn after_three_rebuilds_in_a_row_a_person_decides_and_retry_starts_over() {
+    let land = auto_merging();
+    answers(&land, json!({"test": "IN_PROGRESS"}));
+    land.pooled(&["a"]);
+    land.land(&["go"]).assert_success();
+    let gain = |id: i64| {
+        let file = format!("theirs-{id}.txt");
+        let base = land.remote_sha("develop").unwrap();
+        let sha = land
+            .repo
+            .branch_from(&format!("elsewhere-{id}"), &base, &[(&file, "x\n")]);
+        land.repo.git(&[
+            "push",
+            "--quiet",
+            "--no-verify",
+            "origin",
+            &format!("{sha}:develop"),
+        ]);
+    };
+    for id in 1..=3 {
+        gain(id);
+        green_on(&land, &[id]);
+        let report = land.step();
+        assert_eq!(report["rebuilt"].as_array().unwrap().len(), 2, "{report}");
+        assert_eq!(land.batch(id + 1)["state"], "handed-off");
+    }
+    gain(4);
+    green_on(&land, &[4]);
+    let report = land.step();
+    assert_eq!(report["rebuilt"], json!([]), "{report}");
+    let first = assert_warns(&report, "develop has moved since the batch was built");
+    assert!(
+        first.contains("after each of 3 rebuilds in a row") && first.contains("git land retry 4"),
+        "{first}"
+    );
+    assert_eq!(assert_warns(&land.step(), "develop has moved"), first);
+    assert_eq!(merges(&land), 0);
+    let batch = land.batch(4);
     assert_eq!(batch["state"], "handed-off");
     assert!(
         batch["github"]
@@ -375,16 +443,219 @@ fn a_green_batch_whose_target_moved_is_not_merged_and_retry_builds_it_again() {
     land.pooled(&["b"]);
     let run = land.land(&["go"]);
     assert!(
-        run.stdout.contains("waiting for batch 1") && run.stdout.contains("develop has moved"),
+        run.stdout.contains("waiting for batch 4") && run.stdout.contains("develop has moved"),
         "{}",
         run.stdout
     );
+    land.land(&["retry", "4"]).assert_success();
+    gain(5);
+    green_on(&land, &[5]);
+    let report = land.step();
+    assert!(
+        report["rebuilt"][0]
+            .as_str()
+            .unwrap()
+            .contains("time 1 of at most 3"),
+        "{report}"
+    );
+}
 
+#[test]
+fn a_regular_pr_is_not_merged_while_a_batch_is_undecided() {
+    let land = auto_merging();
+    // GitHub is quick with the regular PR and slow with the batch.
+    let rules = |batch: &str| {
+        json!({"rules": [
+            {"head": "land/*", "checks": [{"test": batch}]},
+            {"head": "agent/*", "checks": [{"test": "SUCCESS"}]}
+        ]})
+    };
+    land.gh.script(script(&land.origin, rules("IN_PROGRESS")));
+    land.pooled(&["a"]);
+    land.land(&["go"]).assert_success();
+    land.branch("u", Some(UNKNOWN));
+    land.check("agent/u");
+    let develop = land.remote_sha("develop").unwrap();
+    for _ in 0..2 {
+        let report = land.step();
+        assert_warns(&report, "it waits for batch 1");
+    }
+    assert!(
+        land.entry("agent/u")["github"]
+            .as_str()
+            .unwrap()
+            .contains("it waits for batch 1"),
+        "{}",
+        land.entry("agent/u")
+    );
+    assert_eq!(land.remote_sha("develop").unwrap(), develop);
+    // The batch lands on the target it was tested on, then the other.
+    land.gh.script(script(&land.origin, rules("SUCCESS")));
+    let report = land.step();
+    assert_eq!(report["landed"], json!(["agent/a", "agent/u"]), "{report}");
+    assert_eq!(report["rebuilt"], json!([]));
+}
+
+// ---- a pull request somebody else opened ---------------------------------------
+
+/// `agent/u`, unknown locally, with a PR a person opened for it.
+fn persons_pr(land: &Land) {
+    land.branch("u", Some(UNKNOWN));
+    land.repo
+        .git(&["push", "--quiet", "--no-verify", "origin", "agent/u"]);
+    land.gh
+        .run(&[
+            "pr", "create", "--base", "develop", "--head", "agent/u", "--title", "mine", "--body",
+            "by hand",
+        ])
+        .assert_success();
+    assert_eq!(land.check("agent/u")["state"], "unknown");
+}
+
+#[test]
+fn a_pr_a_person_opened_is_followed_and_never_merged_closed_or_changed() {
+    let land = auto_merging();
+    answers(&land, json!({"test": "SUCCESS"}));
+    persons_pr(&land);
+    let before = land.pr(1);
+    for _ in 0..2 {
+        let report = land.step();
+        assert_eq!(outcomes(&report), ["green"], "{report}");
+        assert_warns(&report, "opened by @land-bot, not by git land");
+    }
+    let github = land.entry("agent/u")["github"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        github.contains("not by git land") && github.contains("it waits for them"),
+        "{github}"
+    );
+
+    // The agent commits again and the new commit goes to GitHub too: that
+    // would change the PR.
+    let pushed = land.remote_sha("agent/u").unwrap();
+    land.repo.branch(
+        "agent/u",
+        &[("more.txt", "more\n"), (".act-scenario.json", UNKNOWN)],
+    );
+    land.check("agent/u");
+    let report = land.step();
+    assert_warns(&report, "a push would change it, so nothing was pushed");
+    assert_eq!(land.remote_sha("agent/u").unwrap(), pushed);
+
+    // Red now: ours would be closed.
+    land.repo.branch("agent/u", &[(".act-scenario.json", RED)]);
+    assert_eq!(land.check("agent/u")["state"], "red");
+    land.step();
+    land.step();
+    let after = land.pr(1);
+    for key in ["title", "body", "labels", "state", "base"] {
+        assert_eq!(before[key], after[key], "{key}");
+    }
+    assert_eq!(land.gh.count(&["pr", "create"]), 1, "only the person's");
+    for command in ["merge", "close", "edit"] {
+        assert_eq!(land.gh.count(&["pr", command]), 0, "{command}");
+    }
+}
+
+#[test]
+fn a_batch_pr_a_person_opened_survives_retry() {
+    let land = auto_merging();
+    // The push arrived, `pr create` did not; a person helps out.
+    answers_with(
+        &land,
+        json!({"test": "SUCCESS"}),
+        json!({"fail": [{"command": "pr create", "stderr": "HTTP 502"}]}),
+    );
+    land.pooled(&["a"]);
+    land.land(&["go"]).assert_success();
+    answers(&land, json!({"test": "SUCCESS"}));
+    land.gh
+        .run(&[
+            "pr",
+            "create",
+            "--base",
+            "develop",
+            "--head",
+            "land/batch-1",
+            "--title",
+            "mine",
+            "--body",
+            "by hand",
+        ])
+        .assert_success();
+    let report = land.step();
+    assert_eq!(outcomes(&report), ["green"], "{report}");
+    assert_eq!(merges(&land), 0);
     let run = land.land(&["retry", "1"]);
-    run.assert_success();
-    assert_eq!(land.pr(1)["state"], "CLOSED");
-    assert_eq!(land.batch(2)["base_commit"], develop.as_str());
-    assert_eq!(land.batch(2)["state"], "landed", "{}", run.stdout);
+    assert!(run.stdout.contains("is left open"), "{}", run.stdout);
+    assert_eq!(land.pr(1)["state"], "OPEN");
+    assert_eq!(land.pr(1).get("comments"), None);
+    // The branch goes its own way, in a PR of git land.
+    assert_eq!(land.entry("agent/a")["state"], "landed", "{}", run.stdout);
+    assert_eq!(land.pr(2)["state"], "MERGED");
+}
+
+#[test]
+fn a_pr_of_our_own_is_known_after_a_lost_answer_and_after_its_text_was_edited() {
+    let land = auto_merging();
+    // GitHub opened it, the answer was lost, and so was the next one.
+    let lost =
+        json!({"command": "pr create", "times": 1, "stderr": "HTTP 502", "after_effect": true});
+    answers_with(
+        &land,
+        json!({"test": "IN_PROGRESS"}),
+        json!({"fail": [lost]}),
+    );
+    land.branch("u", Some(UNKNOWN));
+    land.check("agent/u");
+    let report = land.step();
+    assert_eq!(land.gh.prs().len(), 1);
+    assert_eq!(report["warnings"], json!([]), "{report}");
+    // A person tidies the text, the agent commits again: still ours.
+    land.gh
+        .run(&["pr", "edit", "1", "--body", "nicer words"])
+        .assert_success();
+    let new = land.repo.branch(
+        "agent/u",
+        &[("more.txt", "more\n"), (".act-scenario.json", UNKNOWN)],
+    );
+    land.check("agent/u");
+    let report = land.step();
+    assert_eq!(report["warnings"], json!([]), "{report}");
+    assert_eq!(land.remote_sha("agent/u").unwrap(), new);
+    answers(&land, json!({"test": "SUCCESS"}));
+    assert_eq!(land.step()["landed"], json!(["agent/u"]));
+}
+
+#[test]
+fn trouble_on_the_way_to_github_never_fails_a_green_batch() {
+    let land = auto_merging();
+    for (index, trouble) in [
+        "HTTP 502: Bad Gateway",
+        "GraphQL: API rate limit already exceeded for user ID 1",
+        "error connecting to api.github.com",
+        "HTTP 502: Bad Gateway",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        answers_with(
+            &land,
+            json!({"test": "SUCCESS"}),
+            json!({"fail": [{"command": "pr merge", "stderr": trouble}]}),
+        );
+        if index == 0 {
+            land.pooled(&["a"]);
+            land.land(&["go"]).assert_success();
+        } else {
+            assert_warns(&land.step(), "got no answer from GitHub");
+        }
+        assert_eq!(land.batch(1)["state"], "handed-off", "{trouble}");
+    }
+    answers(&land, json!({"test": "SUCCESS"}));
+    assert_eq!(land.step()["landed"], json!(["agent/a"]));
 }
 
 #[test]
