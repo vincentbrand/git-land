@@ -379,7 +379,7 @@ fn merge_without_a_remote_only_records() {
     assert!(no_method
         .stderr
         .contains("--merge, --rebase, or --squash required"));
-    gh.run(&["pr", "merge", "1", "--squash"]).assert_status(1);
+    gh.run(&["pr", "merge", "1", "--rebase"]).assert_status(1);
 
     gh.run(&["pr", "merge", "1", "--merge"]).assert_success();
     let pr = parse(
