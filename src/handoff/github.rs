@@ -23,10 +23,12 @@
 //! - `gh` failures are errors with gh's own first line of stderr.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -792,16 +794,44 @@ impl GitHub {
                 let _ = pipe.write_all(text.as_bytes());
             })
         });
-        let output = child
-            .wait_with_output()
-            .map_err(|source| GhError::Spawn { program, source })?;
+        let stdout = child.stdout.take().map(read_all);
+        let stderr = child.stderr.take().map(read_all);
+        let limit = gh_time_limit();
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if started.elapsed() < limit => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) => {
+                    // The network went away, or the laptop slept. The reader
+                    // and writer threads end with the pipes; not joined, as
+                    // something gh started may still hold them.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(GhError::Spawn {
+                        program,
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("no answer within {} s, stopped", limit.as_secs()),
+                        ),
+                    });
+                }
+                Err(source) => return Err(GhError::Spawn { program, source }),
+            }
+        };
         if let Some(writer) = writer {
             let _ = writer.join();
         }
+        let text = |reader: Option<JoinHandle<Vec<u8>>>| {
+            let bytes = reader.and_then(|reader| reader.join().ok());
+            String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
+        };
         Ok(GhOutput {
-            code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            code: status.code(),
+            stdout: text(stdout),
+            stderr: text(stderr),
         })
     }
 
@@ -1247,6 +1277,25 @@ impl GitHub {
         }
         self.gh("pr close", &args, None).map(|_| ())
     }
+}
+
+/// How long one `gh` call may take. Every call is a few requests; one that
+/// hangs would stop the runner and whoever waits for its lock.
+fn gh_time_limit() -> Duration {
+    let seconds = std::env::var("GIT_LAND_GH_TIMEOUT_SECONDS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(120);
+    Duration::from_secs(seconds)
+}
+
+fn read_all(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
 }
 
 #[cfg(test)]

@@ -369,3 +369,36 @@ fn workflows_that_never_run_for_a_batch_are_a_warning() {
         "{workflows}"
     );
 }
+
+/// The network can go away in the middle of a call.
+#[test]
+fn a_gh_that_never_answers_is_stopped() {
+    let repo = TestRepo::new();
+    let path = path_dir(&repo);
+    write_script(
+        &path,
+        "gh",
+        r#"[ "$1" = "--version" ] && echo "gh version 9.9.9" && exit 0
+exec sleep 600"#,
+    );
+    let sleep = common::find_on_path("sleep").unwrap();
+    std::os::unix::fs::symlink(sleep, path.join("sleep")).unwrap();
+    let started = std::time::Instant::now();
+    let run = repo.land_with(
+        repo.path(),
+        &["doctor"],
+        &[
+            ("PATH", path.to_str().unwrap()),
+            ("GIT_LAND_GH_TIMEOUT_SECONDS", "1"),
+        ],
+    );
+    assert!(started.elapsed().as_secs() < 300, "{:?}", started.elapsed());
+    let found = lines(&run, "gh");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("no answer within 1 s")),
+        "{}",
+        run.stdout
+    );
+}
