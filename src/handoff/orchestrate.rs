@@ -1206,6 +1206,28 @@ pub fn step_with(ctx: &Context, github: &GitHub) -> Result<StepReport> {
     Stepper::new(ctx, github)?.run()
 }
 
+/// Asked before each open PR: look at it in this step?
+pub type FollowNow<'a> = &'a dyn Fn(&Handoff) -> bool;
+
+/// [`step`] for a caller that steps often (the background runner): open
+/// PRs for which `follow_now` says no are left for a later step, which
+/// saves their API requests. Everything else is done as always.
+pub fn step_paced(ctx: &Context, follow_now: FollowNow<'_>) -> Result<StepReport> {
+    if !ctx.state().db_path().is_file() {
+        return Ok(StepReport::default());
+    }
+    let Some(_lock) = handoff_lock(ctx, Duration::ZERO)? else {
+        return Ok(StepReport {
+            busy: true,
+            ..StepReport::default()
+        });
+    };
+    let github = GitHub::new(ctx);
+    let mut stepper = Stepper::new(ctx, &github)?;
+    stepper.follow_now = Some(follow_now);
+    stepper.run()
+}
+
 /// Why the handoff cannot work in this repository at all: the pre-push
 /// gate is not in place. The tool's own pushes go through the gate, which
 /// lets exactly the recorded commit pass; without it nothing guards the
@@ -1243,6 +1265,8 @@ struct Stepper<'a> {
     queue: Queue,
     /// git in the shared git directory, independent of any checkout.
     git: Git,
+    /// See [`step_paced`]; `None` looks at every PR.
+    follow_now: Option<FollowNow<'a>>,
     report: StepReport,
 }
 
@@ -1253,6 +1277,7 @@ impl<'a> Stepper<'a> {
             github,
             queue: Queue::open(ctx)?,
             git: ctx.git_in(&ctx.repo.common_dir),
+            follow_now: None,
             report: StepReport::default(),
         })
     }
@@ -2750,6 +2775,9 @@ impl<'a> Stepper<'a> {
         open.sort_by_key(|handoff| handoff.kind != HandoffKind::Batch);
         for handoff in open {
             if handoff.pr_number.is_none() {
+                continue;
+            }
+            if self.follow_now.is_some_and(|now| !now(&handoff)) {
                 continue;
             }
             let (kind, batch_id, item, expected) = match handoff.kind {

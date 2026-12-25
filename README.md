@@ -73,18 +73,23 @@ itself:
 1. **Pickup.** Local branches matching `watch.branches` (for example
    `agent/*`) are queued once their tip has been the same commit for
    `watch.settle_seconds`, so half-finished work is not checked while an
-   agent is still committing. Never the target branch, never `land/*`. A
+   agent is still committing. A queued branch that moves waits the same
+   time again; `git land add` does not wait. Never the target branch, never `land/*`. A
    branch whose commit was already handled (green, red, landed, sent as a
    regular PR) is not queued again until it moves; a branch whose tip is
    already contained in the target is not queued at all. A deleted branch
    leaves the queue. A branch taken out with `git land remove` stays
    out until it moves to another commit or is added by hand.
 2. **Check.** Queued entries are checked with `act`, `act.concurrency` at a
-   time, each in its own scratch checkout.
+   time, each in its own scratch checkout. While Docker is not running
+   nothing is checked and everything stays queued; it goes on by itself
+   when Docker is back.
 3. **Trigger.** The batch triggers are evaluated on every change and on
    every tick, so `batch.max_age_hours` fires even when nothing happens.
 4. **Handoff.** Ready batches and unknown branches get their PR; open PRs
-   are followed every `watch.poll_seconds` until GitHub has answered.
+   are looked at once a minute until GitHub has answered, and every five
+   minutes when only a person can move them. When GitHub refuses because
+   of too many requests it is left alone for 15 minutes or more.
 5. **Recovery.** On start it removes leftover scratch checkouts, ends `act`
    processes a killed runner left running, re-queues interrupted checks,
    discards half-assembled batches and resumes open PRs. It can be killed
@@ -92,7 +97,8 @@ itself:
 
 Settings are read again on every tick: an edit of `.git-land.toml` or
 `config.local.toml` applies without a restart (a file that does not parse
-is logged and the previous settings stay in use). `git land status`,
+is logged and the previous settings stay in use, and so do they when an
+old branch without `.git-land.toml` is checked out). `git land status`,
 `add`, `go` and the other commands work while the runner is up.
 
 On SIGTERM or Ctrl-C it stops cleanly: the running `act` is ended, the
@@ -110,7 +116,8 @@ another git-land on the machine, or the leftover `act` of one that was
 killed, holds the machine-wide act lock. An error that repeats is logged at its 1st,
 2nd, 4th, 8th ... occurrence and retried with a growing pause (up to five
 minutes). At 5 MiB the file is renamed to `runner.log.1` and a new one is
-started.
+started. The full output of every check is next to it (`check-*.log`) for 14
+days, and longer while `git land status` still points to it.
 
 **Service.** `git land run --install` writes
 `~/Library/LaunchAgents/com.git-land.<repo>.<hash>.plist` (macOS) or
@@ -120,8 +127,10 @@ runs the binary by its absolute path in the repository's main checkout,
 is restarted when it fails, and gets a `PATH` with the directories where
 `git`, `docker`, `act` and `gh` were found at install time; install it
 again after moving one of them or the binary. What the service manager
-captures of stdout and stderr is in `logs/runner.stdout.log` and
-`logs/runner.stderr.log`. With `GIT_LAND_SERVICE_DIR=<dir>` the file is
+captures of stdout and stderr is in `~/Library/Logs/git-land/<hash>/`
+(macOS) or in `<git-common-dir>/land/logs/` (Linux). `--install` warns
+about folders macOS protects and about variables such as `GH_TOKEN` that a
+service does not get. `git land status` says whether a runner is alive. With `GIT_LAND_SERVICE_DIR=<dir>` the file is
 written there and nothing is loaded; `GIT_LAND_SERVICE_NO_LOAD=1` writes
 to the usual place without calling `launchctl` / `systemctl`. Both print
 the command that loads it.
