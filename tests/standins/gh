@@ -38,7 +38,7 @@ ZERO_TIME = "0001-01-01T00:00:00Z"
 
 PR_FIELDS = [
     "autoMergeRequest", "baseRefName", "body", "closed", "closedAt",
-    "createdAt", "headRefName", "headRefOid", "id", "isDraft", "labels",
+    "createdAt", "headRefName", "headRefOid", "id", "isCrossRepository", "isDraft", "labels",
     "mergeCommit", "mergedAt", "number", "state", "title", "updatedAt", "url",
 ]
 CHECK_FIELDS = [
@@ -152,7 +152,7 @@ def json_fields(opts, available):
 
 
 class World:
-    def __init__(self, directory):
+    def __init__(self, directory, selected=None):
         self.dir = directory
         self.script = self._read("script.json", {})
         self.state = self._read("state.json", {})
@@ -162,6 +162,44 @@ class World:
         self.state.setdefault("counters", {})
         for name in self.script.get("labels", []):
             self.state["labels"].setdefault(name, {"color": "", "description": ""})
+        self.select(selected)
+        self.add_given_prs()
+
+    def select(self, selected):
+        """Which repository this call is about: `--repo`, else GH_REPO,
+        else what gh would choose from the remotes (`default_repo`)."""
+        name = selected or os.environ.get("GH_REPO") or self.script.get("default_repo")
+        # [HOST/]OWNER/REPO
+        self.selected = "/".join((name or self.repo()).split("/")[-2:]).lower()
+
+    def known_repos(self):
+        names = [self.repo(), self.script.get("default_repo") or self.repo()]
+        names.extend(pr.get("repo") or self.repo() for pr in self.state["prs"])
+        return set(name.lower() for name in names)
+
+    def in_selected(self, pr):
+        return (pr.get("repo") or self.repo()).lower() == self.selected
+
+    def add_given_prs(self):
+        """Pull requests other people opened (`script.prs`), each once."""
+        for index, given in enumerate(self.script.get("prs", [])):
+            key = "given:%d" % index
+            if self.state["counters"].get(key):
+                continue
+            self.state["counters"][key] = 1
+            number = given.get("number", self.state["next_number"])
+            repo = given.get("repo", self.repo())
+            stamp = now_iso()
+            pr = {
+                "number": number, "head": "", "base": "develop", "title": "given",
+                "body": "", "labels": [], "state": "OPEN", "headRefOid": "0" * 40,
+                "url": "https://github.com/%s/pull/%d" % (repo, number),
+                "createdAt": stamp, "updatedAt": stamp, "draft": False, "polls": 0,
+            }
+            pr.update(given)
+            self.state["prs"].append(pr)
+            if repo == self.repo():
+                self.state["next_number"] = max(self.state["next_number"], number + 1)
 
     def _read(self, name, default):
         path = os.path.join(self.dir, name)
@@ -271,21 +309,28 @@ class World:
         if text.lstrip("#").isdigit():
             number = int(text.lstrip("#"))
             for pr in self.state["prs"]:
-                if pr["number"] == number:
+                if pr["number"] == number and self.in_selected(pr):
                     return pr
             raise GhError(
                 "GraphQL: Could not resolve to a PullRequest with the number of %d. (repository.pullRequest)"
                 % number
             )
-        matches = [pr for pr in self.state["prs"] if pr["head"] == text]
+        matches = [pr for pr in self.state["prs"] if pr["head"] == text and self.in_selected(pr)]
         if not matches:
             raise GhError('no pull requests found for branch "%s"' % text)
         open_ones = [pr for pr in matches if pr["state"] == "OPEN"]
         return (open_ones or matches)[-1]
 
+    def is_foreign(self, pr):
+        """The head branch is not a branch of the bare remote."""
+        return bool(pr.get("fork")) or (pr.get("repo") or self.repo()) != self.repo()
+
     def refresh(self, pr):
         """Keep headRefOid in step with the bare remote while the PR is
-        open, as GitHub does when the head branch moves."""
+        open, as GitHub does when the head branch moves. With `head_lag`
+        GitHub has not taken in the last push yet."""
+        if self.is_foreign(pr) or self.script.get("head_lag"):
+            return
         if pr["state"] == "OPEN":
             sha = self.remote_sha(pr["head"])
             if sha:
@@ -314,12 +359,12 @@ class World:
         if rollup(self.current_checks(pr, False)) == "pass":
             self.do_merge(pr, pr.get("auto_delete_branch", False), None)
 
-    def do_merge(self, pr, delete_branch, match_head):
+    def do_merge(self, pr, delete_branch, match_head, squash=False):
         base, head = pr["base"], pr["head"]
         commit = None
         if self.remote():
             base_sha = self.remote_sha(base)
-            head_sha = self.remote_sha(head)
+            head_sha = pr["headRefOid"] if self.is_foreign(pr) else self.remote_sha(head)
             if not base_sha or not head_sha:
                 raise GhError(
                     "GraphQL: Pull Request is not mergeable (mergePullRequest)"
@@ -337,9 +382,10 @@ class World:
             message = "Merge pull request #%d from %s/%s\n\n%s\n" % (
                 pr["number"], self.repo().split("/")[0], head, pr["title"],
             )
+            parents = ["-p", base_sha] + ([] if squash else ["-p", head_sha])
             commit = self.git(
                 "commit-tree", tree.stdout.split("\n")[0].strip(),
-                "-p", base_sha, "-p", head_sha, "-m", message,
+                *(parents + ["-m", message])
             ).stdout.strip()
             self.git("update-ref", "refs/heads/%s" % base, commit, base_sha)
             pr["headRefOid"] = head_sha
@@ -419,6 +465,7 @@ def pr_view(pr, fields):
         "headRefName": pr["head"],
         "headRefOid": pr.get("headRefOid") or "",
         "id": "PR_standin_%d" % pr["number"],
+        "isCrossRepository": bool(pr.get("fork")),
         "isDraft": bool(pr.get("draft")),
         "labels": [{"name": name} for name in pr["labels"]],
         "mergeCommit": {"oid": pr["mergeCommit"]} if pr.get("mergeCommit") else None,
@@ -516,6 +563,8 @@ def cmd_pr_create(world, args):
                       failure.get("exit", 1))
 
     for pr in world.state["prs"]:
+        if pr.get("fork") or not world.in_selected(pr):
+            continue
         if pr["head"] == head and pr["base"] == base and pr["state"] == "OPEN":
             raise GhError(
                 'a pull request for branch "%s" into branch "%s" already exists:\n%s'
@@ -537,6 +586,12 @@ def cmd_pr_create(world, args):
         if not world.remote_sha(base):
             raise GhError(
                 "pull request create failed: GraphQL: Base ref must be a branch (createPullRequest)"
+            )
+        landed = world.git("merge-base", "--is-ancestor", head_sha, world.remote_sha(base), check=False)
+        if landed.returncode == 0:
+            raise GhError(
+                "pull request create failed: GraphQL: No commits between %s and %s (createPullRequest)"
+                % (base, head)
             )
     number = world.state["next_number"]
     world.state["next_number"] = number + 1
@@ -608,6 +663,8 @@ def cmd_pr_list(world, args):
         raise GhError("invalid value for --limit: %d" % limit)
     found = []
     for pr in reversed(world.state["prs"]):
+        if not world.in_selected(pr):
+            continue
         world.refresh(pr)
         world.maybe_auto_merge(pr)
         if state != "all" and pr["state"].lower() != state:
@@ -676,9 +733,9 @@ def cmd_pr_merge(world, args):
     })
     if len(positional) != 1:
         raise GhError("gh stand-in: pr merge needs exactly one <number> | <url> | <branch>")
-    if opts.get("squash") or opts.get("rebase"):
-        raise GhError("gh stand-in: only --merge is emulated (git-land merges with a merge commit)")
-    if not opts.get("merge"):
+    if opts.get("rebase"):
+        raise GhError("gh stand-in: --rebase is not emulated")
+    if not opts.get("merge") and not opts.get("squash"):
         raise GhError("--merge, --rebase, or --squash required when not running interactively")
     pr = world.find_pr(positional[0])
     world.refresh(pr)
@@ -691,6 +748,10 @@ def cmd_pr_merge(world, args):
     failure = world.injected_failure("pr merge", pr["head"])
     if failure:
         raise GhError(failure.get("stderr", "injected failure"), failure.get("exit", 1))
+    if opts.get("merge") and not world.script.get("merge_commits", True):
+        raise GhError(
+            "GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)"
+        )
     rule = world.rule_for(pr["head"]).get("merge", {})
     if rule.get("error"):
         raise GhError(rule["error"], rule.get("exit", 1))
@@ -715,7 +776,9 @@ def cmd_pr_merge(world, args):
             "To have the pull request merged after all the requirements have been met, add the `--auto` flag."
             % label
         )
-    world.do_merge(pr, bool(opts.get("delete_branch")), opts.get("match_head"))
+    world.do_merge(
+        pr, bool(opts.get("delete_branch")), opts.get("match_head"), bool(opts.get("squash"))
+    )
     sys.stderr.write("✓ Merged pull request %s (%s)\n" % (label, pr["title"]))
     if opts.get("delete_branch"):
         sys.stderr.write("✓ Deleted remote branch %s\n" % pr["head"])
@@ -875,6 +938,15 @@ def log_call(directory, argv):
         os.close(fd)
 
 
+def repo_flag(argv):
+    for index, arg in enumerate(argv):
+        if arg in ("-R", "--repo") and index + 1 < len(argv):
+            return argv[index + 1]
+        if arg.startswith("--repo="):
+            return arg[len("--repo="):]
+    return None
+
+
 def main(argv):
     directory = os.environ.get("GH_STANDIN_DIR")
     if argv in (["--version"], ["version"]):
@@ -908,9 +980,14 @@ def main(argv):
                     % (" ".join(words[:2]), ", ".join(" ".join(k) for k in sorted(COMMANDS))),
                     2,
                 )
-            world = World(directory)
+            world = World(directory, repo_flag(argv))
             if key[0] != "auth":
                 require_auth(world)
+                if world.selected not in world.known_repos():
+                    raise GhError(
+                        "GraphQL: Could not resolve to a Repository with the name '%s'. (repository)"
+                        % world.selected
+                    )
             handler(world, prefix + words[2:])
         except GhError as err:
             if err.message:

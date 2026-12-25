@@ -21,12 +21,17 @@
 //! would be ready, or else whatever was merged last. A dry-run branch is
 //! never handed off.
 //!
+//! With `handoff.auto_merge` one batch is on GitHub at a time. While
+//! another one is undecided there, `go` first runs the handoff step (it may
+//! just have been decided); if it still is, nothing is assembled, the
+//! branches stay in the pool and the output says what they wait for.
+//!
 //! # Exit code
 //!
 //! | Code | Meaning |
 //! |---|---|
 //! | 0 | a batch is ready (dry run: would be) |
-//! | 1 | no batch: the pool is empty, or the assembly ended without one (target red, nothing left after dropping, ...) |
+//! | 1 | no batch: the pool is empty, an earlier batch is undecided on GitHub (`auto_merge`), or the assembly ended without one (target red, nothing left after dropping, ...) |
 //! | 2 | no batch because a deciding run stayed unknown |
 //! | 4 | the command could not do its work (also: another assembly is running) |
 //!
@@ -37,12 +42,13 @@
 //!
 //! # JSON
 //!
-//! `{"status": "finished" | "empty-pool", "ready": bool, "dry_run": bool,
+//! `{"status": "finished" | "empty-pool" | "waiting", "ready": bool, "dry_run": bool,
 //! "batch": {...} | null, "members": [...]}` with the batch and member
 //! fields of [`crate::batch::Batch`] and [`crate::batch::Member`].
 //! Without `--dry-run` there is one more key, `handoff`: the
 //! [`crate::handoff::StepReport`] of the handoff step (`null` when there
-//! is no state yet or the step could not run).
+//! is no state yet or the step could not run). With status `waiting`,
+//! `waiting` holds the reason.
 
 use std::process::ExitCode;
 
@@ -55,15 +61,39 @@ use crate::engine::{JobStatus, Verdict};
 use crate::error::{Error, Result};
 use crate::exit;
 use crate::handoff::{self, StepReport};
-use crate::queue::short;
+use crate::queue::{short, Queue};
 
 pub fn run(ctx: &Context, args: &GoArgs) -> Result<ExitCode> {
     let request = Request {
         trigger: Fired::manual(0),
         dry_run: args.dry_run,
     };
+    let hand_off = || -> Option<StepReport> {
+        // Never on a dry run and never in a repository without state (it
+        // must not create any).
+        if args.dry_run || !ctx.state().db_path().is_file() {
+            return None;
+        }
+        match handoff::step(ctx) {
+            Ok(report) => Some(report),
+            Err(err) => {
+                eprintln!("git-land: warning: the handoff step failed: {err}");
+                None
+            }
+        }
+    };
+
+    // Is there a batch to wait for? Look at GitHub once before believing
+    // it.
+    let mut earlier: Option<StepReport> = None;
+    let mut waiting = None;
+    if !args.dry_run && waits_for(ctx)?.is_some() {
+        earlier = hand_off();
+        waiting = waits_for(ctx)?;
+    }
+
     // Looking at a repository that has no queue yet must not create one.
-    let assembly = if ctx.state().db_path().is_file() {
+    let assembly = if waiting.is_none() && ctx.state().db_path().is_file() {
         match batch::assemble(ctx, &request) {
             Ok(assembly) => assembly,
             Err(err) => {
@@ -91,18 +121,15 @@ pub fn run(ctx: &Context, args: &GoArgs) -> Result<ExitCode> {
         ));
     }
 
-    // Plan 05: one handoff step, never on a dry run and never in a
-    // repository without state (it must not create any).
-    let hand_off = || -> Option<StepReport> {
-        if args.dry_run || !ctx.state().db_path().is_file() {
-            return None;
-        }
-        match handoff::step(ctx) {
-            Ok(report) => Some(report),
-            Err(err) => {
-                eprintln!("git-land: warning: the handoff step failed: {err}");
-                None
+    // Plan 05: one handoff step. When the branches wait it has just run.
+    let hand_off = || match (earlier, &waiting) {
+        (earlier, Some(_)) => earlier,
+        (None, None) => hand_off(),
+        (Some(mut report), None) => {
+            if let Some(later) = hand_off() {
+                report.absorb(later);
             }
+            Some(report)
         }
     };
 
@@ -122,6 +149,7 @@ pub fn run(ctx: &Context, args: &GoArgs) -> Result<ExitCode> {
         moved = advanced(&report);
         let mut value = json!({
             "status": match assembly.status {
+                _ if waiting.is_some() => "waiting",
                 Status::EmptyPool => "empty-pool",
                 _ => "finished",
             },
@@ -130,6 +158,9 @@ pub fn run(ctx: &Context, args: &GoArgs) -> Result<ExitCode> {
             "batch": assembly.batch,
             "members": assembly.members,
         });
+        if let Some(reason) = &waiting {
+            value["waiting"] = json!(reason);
+        }
         if !args.dry_run {
             // What this invocation sent, also when it batched nothing.
             value["sent"] = json!(report
@@ -145,7 +176,9 @@ pub fn run(ctx: &Context, args: &GoArgs) -> Result<ExitCode> {
     } else {
         let report = hand_off();
         moved = advanced(&report);
-        if assembly.batch.is_none() && moved {
+        if let Some(reason) = &waiting {
+            println!("no batch now, the branches stay in the pool: {reason}");
+        } else if assembly.batch.is_none() && moved {
             println!("nothing new to batch; sent what was waiting:");
         } else {
             print_text(ctx, &assembly, args.dry_run);
@@ -176,6 +209,22 @@ pub fn run(ctx: &Context, args: &GoArgs) -> Result<ExitCode> {
         None if moved => exit::OK,
         _ => exit::FAILED,
     }))
+}
+
+/// Why the pool may not be batched now: another batch is undecided on
+/// GitHub. `None` as well when the pool is empty; then that is the answer.
+fn waits_for(ctx: &Context) -> Result<Option<String>> {
+    if !ctx.state().db_path().is_file() {
+        return Ok(None);
+    }
+    let queue = Queue::open(ctx)?;
+    let Some(other) = handoff::undecided_batch(ctx, queue.conn(), None)? else {
+        return Ok(None);
+    };
+    if batch::candidates(ctx, &queue)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(other.reason()))
 }
 
 fn print_text(ctx: &Context, assembly: &Assembly, dry_run: bool) {

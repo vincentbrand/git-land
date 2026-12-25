@@ -51,12 +51,12 @@ use crate::state::db::Migration;
 
 pub use flow::{follow, submit, Progress};
 pub use github::{
-    CheckRun, CheckStatus, Checks, EnsuredPr, GhError, GitHub, MergeOptions, MergeOutcome, NewPr,
-    PrFilter, PrState, PullRequest, PushOutcome, Rollup,
+    CheckRun, CheckStatus, Checks, EnsuredPr, ExpectedCheck, GhError, GitHub, MergeOptions,
+    MergeOutcome, NewPr, PrFilter, PrState, PullRequest, PushOutcome, Rollup,
 };
 pub use orchestrate::{
-    has_open_work, open_work, retry, split, step, step_with, OpenWork, RetryReport, SplitReport,
-    StepReport,
+    has_open_work, open_work, retry, split, step, step_with, undecided_batch, OpenWork,
+    RetryReport, SplitReport, StepReport, Undecided,
 };
 pub use records::{
     average_run_seconds, checks_for, checks_for_batch, find_handoff, get_handoff,

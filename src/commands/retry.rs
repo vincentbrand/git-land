@@ -16,8 +16,8 @@
 //!
 //! | Code | Meaning |
 //! |---|---|
-//! | 0 | the new batch is on GitHub |
-//! | 1 | the old batch was given up, but no new batch is on GitHub yet (nothing could be assembled, or it could not be sent); the output says why and the next `git land go` or the runner continues |
+//! | 0 | the new batch is on GitHub, or the old one turned out to be merged there and has landed |
+//! | 1 | the old batch was given up, but no new batch is on GitHub yet (nothing could be assembled, it could not be sent, or with `auto_merge` another batch is undecided on GitHub); the output says why and the next `git land go` or the runner continues |
 //! | 4 | nothing was changed: no such batch, the batch did not fail on GitHub, or the command could not run |
 
 use std::process::ExitCode;
@@ -30,6 +30,16 @@ use crate::handoff;
 
 pub fn run(ctx: &Context, args: &BatchArgs) -> Result<ExitCode> {
     let report = handoff::retry(ctx, &args.batch)?;
+    if report.already_merged {
+        println!(
+            "batch {}: its pull request was merged on GitHub; it has landed and nothing was retried",
+            report.old_batch
+        );
+        for line in report.step.lines() {
+            println!("handoff:   {line}");
+        }
+        return Ok(ExitCode::from(exit::OK));
+    }
     println!(
         "batch {}: given up; {}",
         report.old_batch,

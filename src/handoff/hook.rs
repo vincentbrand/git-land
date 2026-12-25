@@ -27,6 +27,15 @@
 //! arguments and the same input and passes on its exit code. The input is
 //! read once into a temporary file, so neither hook can starve the other.
 //!
+//! If both names are taken and the two files are the same, a hook manager
+//! wrote its hook again over ours (husky does on every `npm install`);
+//! [`install`] simply puts ours back.
+//!
+//! husky 9 needs one more thing. Its hook is a shim (`.husky/_/pre-push`)
+//! that finds the user's hook (`.husky/pre-push`) by the name it was called
+//! under; called as `pre-push.local` it would find nothing and succeed.
+//! The script therefore runs that shim under the name `pre-push`.
+//!
 //! To uninstall: delete `pre-push`; if there is a `pre-push.local`, rename
 //! it back to `pre-push`.
 //!
@@ -60,6 +69,9 @@ pub const HOOK_NAME: &str = "pre-push";
 /// File name an existing hook is kept under; the script runs it after the
 /// gate.
 pub const LOCAL_HOOK_NAME: &str = "pre-push.local";
+
+/// The line that makes up husky 9's hooks; `h` next to them does the work.
+const HUSKY_SHIM: &str = r#". "$(dirname "$0")/h""#;
 
 /// The line that marks a script as written by this tool.
 pub const MARKER: &str = "# git-land:pre-push-hook";
@@ -185,7 +197,7 @@ pub fn script(binary: Option<&Path>) -> String {
         .unwrap_or_else(|| "''".to_string());
     format!(
         r#"#!/bin/sh
-{MARKER} v2
+{MARKER} v3
 # Written by `git land init`; run it again to update. Do not edit.
 #
 # Lets a push through only when git-land has recorded it as a handoff
@@ -242,6 +254,13 @@ cat >"$input" || blocked "the pre-push gate cannot read what git is pushing"
 
 if [ "$managed" = yes ]; then
   gate "$@" <"$input" || exit 1
+fi
+# husky 9 runs the user's hook that is called like $0, so its shim has to
+# see the name it was installed under.
+if [ -f "${{local_hook%/*}}/h" ] &&
+  grep -qF '{HUSKY_SHIM}' "$local_hook" 2>/dev/null; then
+  GIT_LAND_SHIM=$local_hook sh -c '. "$GIT_LAND_SHIM"' "${{local_hook%/*}}/{HOOK_NAME}" "$@" <"$input"
+  exit $?
 fi
 "$local_hook" "$@" <"$input"
 exit $?
@@ -452,7 +471,13 @@ pub fn install(ctx: &Context) -> Result<Installation> {
         }
         Found::Foreign => {
             let local = path.with_file_name(LOCAL_HOOK_NAME);
-            if local.symlink_metadata().is_ok() {
+            let same = || {
+                std::fs::read(&path)
+                    .ok()
+                    .zip(std::fs::read(&local).ok())
+                    .is_some_and(|(hook, kept)| hook == kept)
+            };
+            if local.symlink_metadata().is_ok() && !same() {
                 return Err(Error::other(format!(
                     "a pre-push hook that git-land did not write exists at {} and {} is \
                      taken as well, so nothing was changed and the push gate is NOT active. \
@@ -480,7 +505,7 @@ mod tests {
     #[test]
     fn script_quotes_the_binary_path() {
         let text = script(Some(Path::new("/opt/my tools/it's here/git-land")));
-        assert!(text.starts_with("#!/bin/sh\n# git-land:pre-push-hook v2\n"));
+        assert!(text.starts_with("#!/bin/sh\n# git-land:pre-push-hook v3\n"));
         assert!(
             text.contains("GIT_LAND_BIN='/opt/my tools/it'\\''s here/git-land'\n"),
             "{text}"

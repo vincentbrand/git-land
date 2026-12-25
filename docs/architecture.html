@@ -133,7 +133,7 @@ exit 1</code></pre>
 <ul>
   <li><strong>The script decides nothing.</strong> It only passes the question on to the real program. All rules live in one place (<code>src/handoff/gate.rs</code>).</li>
   <li><strong>It fails closed.</strong> If git land cannot be found, or crashes, or cannot read its records, the push is blocked. A broken gate must never mean an open gate.</li>
-  <li><strong>It respects other tools.</strong> If a pre-push hook from husky, lefthook or your team already exists, <code>init</code> refuses to touch it and tells you the one line to add to it. A relative <code>core.hooksPath</code> (such as <code>.husky</code>) covers only one worktree; <code>doctor</code> warns about that.</li>
+  <li><strong>It respects other tools.</strong> If a pre-push hook from husky, lefthook or your team already exists, <code>init</code> keeps it as <code>pre-push.local</code> and runs it after the gate. A relative <code>core.hooksPath</code> (such as <code>.husky</code>) covers only one worktree; <code>doctor</code> warns about that.</li>
 </ul>
 <p>A <code>post-commit</code> hook that queues a branch the moment you commit is mentioned in the plans as a possible addition. It does not exist.</p>
 

@@ -45,7 +45,7 @@ repository; all worktrees share one state directory, `<git-common-dir>/land/`.
 | `git land remove <branch>` | Take a branch out of the queue |
 | `git land status [<branch>] [--json]` | Queue, verdicts, batch pool, trigger progress, batches and their PRs |
 | `git land work [--once] [--max <n>]` | Check what is queued, once. Hidden from `-h`; `git land run` does this continuously |
-| `git land go [--dry-run] [--json]` | Close the batch now and hand it to GitHub: one push, one PR. Without `--dry-run` it also runs one handoff step (sends what is ready, follows open PRs). Needs `git land init` (the pre-push gate) and a logged-in `gh` |
+| `git land go [--dry-run] [--json]` | Close the batch now and hand it to GitHub: one push, one PR. Without `--dry-run` it also runs one handoff step (sends what is ready, follows open PRs). Needs `git land init` (the pre-push gate) and a logged-in `gh`. With `handoff.auto_merge` one batch is on GitHub at a time: while one is undecided the branches stay in the pool |
 | `git land retry <batch>` | A batch that failed on GitHub (or whose PR was closed) is given up; its branches are checked again where they moved, assembled into a new batch with a new PR, and the old PR is closed with a pointer to it |
 | `git land split <batch>` | A batch that failed on GitHub is given up; each branch goes to GitHub as its own PR (labelled `handoff.regular_label`) and the batch PR is closed with a list of them |
 | `git land run [--once \| --max-iterations <n>] [--poll-ms <ms>]` | Background runner: picks up `watch.branches`, checks, batches, hands off and follows the PRs, until stopped (SIGTERM / Ctrl-C). One per repository. `--once` does one full round and exits |

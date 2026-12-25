@@ -17,7 +17,7 @@ use git_land::queue::{Entry, Queue, WorkerId};
 use git_land::Context;
 use serde_json::{json, Value};
 
-use crate::common::{act_standin, toml_str, Run, TestRepo, BASE_TIME};
+use crate::common::{act_standin, toml_str, write_script, Run, TestRepo, BASE_TIME};
 use crate::handoff_support::Gh;
 
 /// One job, as in the other binary tests.
@@ -112,6 +112,28 @@ impl Land {
             land.land(&["init"]).assert_success();
         }
         land
+    }
+
+    /// Give `origin` the URL a clone from GitHub has. git still reaches the
+    /// bare repository: its ssh command is a script that runs the other
+    /// side there.
+    pub fn with_github_url(&self) {
+        let ssh = write_script(
+            &self.repo.root().join("ssh stand-in"),
+            "ssh",
+            &format!(
+                "service=${{2%% *}}\nexec git \"${{service#git-}}\" '{}'",
+                self.origin.display()
+            ),
+        );
+        let command = format!("'{}'", ssh.display());
+        for (key, value) in [
+            ("core.sshCommand", command.as_str()),
+            ("ssh.variant", "simple"),
+            ("remote.origin.url", "git@github.com:standin/repo.git"),
+        ] {
+            self.repo.git(&["config", key, value]);
+        }
     }
 
     /// Write the local configuration (again).

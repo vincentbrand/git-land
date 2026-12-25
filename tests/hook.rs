@@ -234,6 +234,81 @@ fn a_second_foreign_hook_is_refused_and_nothing_is_touched() {
     assert!(repo.state_dir().join("state.db").is_file());
 }
 
+/// What husky 9 writes for every hook, and the part of its `h` that finds
+/// the user's hook.
+const HUSKY_SHIM: &str = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"";
+const HUSKY_H: &str = "#!/usr/bin/env sh
+n=$(basename \"$0\")
+s=$(dirname \"$(dirname \"$0\")\")/$n
+
+[ ! -f \"$s\" ] && exit 0
+[ \"${HUSKY-}\" = \"0\" ] && exit 0
+
+sh -e \"$s\" \"$@\"
+c=$?
+exit $c
+";
+
+/// What `npm install` does in a repository with husky 9.
+fn husky_install(repo: &TestRepo) {
+    let shims = repo.path().join(".husky").join("_");
+    std::fs::create_dir_all(&shims).unwrap();
+    std::fs::write(shims.join(".gitignore"), "*").unwrap();
+    std::fs::write(shims.join("h"), HUSKY_H).unwrap();
+    common::write_executable(&shims.join("pre-push"), HUSKY_SHIM.as_bytes());
+    repo.git(&["config", "core.hooksPath", ".husky/_"]);
+}
+
+#[test]
+fn a_husky_hook_still_runs_and_init_repairs_what_husky_overwrites() {
+    let repo = TestRepo::new();
+    let origin = repo.add_origin();
+    husky_install(&repo);
+    let (body, log) = team_hook(&repo);
+    std::fs::write(repo.path().join(".husky").join("pre-push"), body).unwrap();
+    repo.land(&["init"]).assert_success();
+    let shims = repo.path().join(".husky").join("_");
+    let ours = std::fs::read_to_string(shims.join("pre-push")).unwrap();
+
+    // The user's hook decides after the gate, with arguments and input.
+    let sha = repo.branch("agent/x", &[("x.txt", "x\n")]);
+    record_regular(&repo, "agent/x", &sha);
+    std::fs::write(repo.root().join("team-exit"), "7\n").unwrap();
+    assert_ne!(push(&repo, &["origin", "agent/x"]).status, 0);
+    assert!(remote_sha(&repo, &origin, "refs/heads/agent/x").is_none());
+    let seen = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        seen.starts_with("args: origin ") && seen.contains(&format!("refs/heads/agent/x {sha} ")),
+        "{seen}"
+    );
+    std::fs::remove_file(repo.root().join("team-exit")).unwrap();
+    push(&repo, &["origin", "agent/x"]).assert_success();
+
+    // husky writes its shim over ours; init puts ours back.
+    husky_install(&repo);
+    assert_eq!(
+        hook::status(&context(&repo)).unwrap().state,
+        hook::HookState::Foreign
+    );
+    let again = repo.land(&["init"]);
+    again.assert_success();
+    assert!(
+        again.stdout.contains("hook:   pre-push hook installed"),
+        "{}",
+        again.stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(shims.join("pre-push")).unwrap(),
+        ours
+    );
+    assert_eq!(
+        std::fs::read_to_string(shims.join("pre-push.local")).unwrap(),
+        HUSKY_SHIM
+    );
+    repo.branch("agent/y", &[("y.txt", "y\n")]);
+    assert_blocked(&push(&repo, &["origin", "agent/y"]), "git land add agent/y");
+}
+
 /// Finding: hooks that merely mention the gate command used to count as
 /// installed while letting everything through.
 #[test]

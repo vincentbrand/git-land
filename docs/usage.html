@@ -109,8 +109,8 @@
 <div class="table-scroll"><table>
 <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td><code>0</code></td><td>Success. For <code>check</code>: green. For <code>go</code>: a batch is ready. For <code>retry</code> / <code>split</code>: the replacement is on GitHub.</td></tr>
-<tr><td><code>1</code></td><td>For <code>check</code>: red. For <code>go</code>: no batch (empty pool, or nothing survived). For <code>retry</code> / <code>split</code>: the batch was given up but not everything was sent yet. For <code>doctor</code>: a required tool is missing. For the gate: push refused.</td></tr>
+<tr><td><code>0</code></td><td>Success. For <code>check</code>: green. For <code>go</code>: a batch is ready. For <code>retry</code> / <code>split</code>: the replacement is on GitHub, or the batch turned out to be merged already and has landed.</td></tr>
+<tr><td><code>1</code></td><td>For <code>check</code>: red. For <code>go</code>: no batch (empty pool, nothing survived, or with <code>handoff.auto_merge</code> an earlier batch is still undecided on GitHub). For <code>retry</code> / <code>split</code>: the batch was given up but not everything was sent yet. For <code>doctor</code>: a required tool is missing. For the gate: push refused.</td></tr>
 <tr><td><code>2</code></td><td>For <code>check</code>: unknown. For <code>go</code>: the deciding run on the merged batch stayed unknown.</td></tr>
 <tr><td><code>4</code></td><td>The command could not do its work (bad settings, not in a repository, git failed, another assembly or runner is already busy). One line on stderr says why. Nothing was changed.</td></tr>
 <tr><td><code>64</code></td><td>The command line was wrong (unknown option, missing argument).</td></tr>
@@ -329,11 +329,13 @@ handoff:   sent batch 3 at 45e501c: https://github.com/you/project/pull/3</pre><
 <thead><tr><th>GitHub says</th><th>The batch becomes</th><th>Its branches</th></tr></thead>
 <tbody>
 <tr><td>Merged</td><td><span class="chip green">landed</span></td><td><code>landed</code>. The local <code>land/batch-N</code> branch is removed. Your own branches are kept unless <code>handoff.delete_landed_branches</code> is on.</td></tr>
-<tr><td>Checks green</td><td>stays <code>handed-off</code></td><td>Wait for a person to merge; with <code>handoff.auto_merge</code> git land merges it itself.</td></tr>
+<tr><td>Checks green</td><td>stays <code>handed-off</code></td><td>Wait for a person to merge; with <code>handoff.auto_merge</code> git land merges it itself, unless <code>develop</code> has moved since the batch was built (then <code>status</code> says so: <code>git land retry</code> builds it again) or the repository allows no merge commits.</td></tr>
 <tr><td>Checks red</td><td><span class="chip red">github-failed</span></td><td>Back to <code>green (held)</code>. The pull request stays open. You decide: <code>retry</code> or <code>split</code>.</td></tr>
 <tr><td>Closed without merging</td><td><span class="chip red">github-failed</span></td><td>Back to <code>green (held)</code>. The pull request is never re-opened.</td></tr>
 <tr><td>No checks ran at all</td><td>stays <code>handed-off</code></td><td>A warning on every step: your workflows probably do not react to pull requests into <code>develop</code>.</td></tr>
 </tbody></table></div>
+
+<p>With <code>handoff.auto_merge</code> one batch is on GitHub at a time, because the next one has to be tested on top of it. Until it is decided, <code>git land go</code> leaves the branches in the pool and says what they wait for; a batch the runner assembled meanwhile stays <code>ready</code>, and is built again if <code>develop</code> has moved.</p>
 
 <h3 id="github-red">When GitHub says red although everything was green locally</h3>
 <div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land status</span></div><pre>agent/ok-3   b5249d3  <span class="ok">green</span> (held)  <span class="ok">green</span>  0s  batch 2 failed on GitHub: test-python; the PR stays open

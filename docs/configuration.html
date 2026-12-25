@@ -148,7 +148,7 @@
 <tbody>
 <tr><td><code>batch_branch_prefix</code></td><td><code>"land/batch-"</code></td><td>Name of the combined branches: <code>land/batch-7</code>. Branches starting with this prefix cannot be queued.</td></tr>
 <tr><td><code>gh_binary</code></td><td><code>"gh"</code></td><td>GitHub's command-line tool, by name or path.</td></tr>
-<tr><td><code>auto_merge</code></td><td><code>false</code></td><td><code>true</code>: git land merges the batch pull request (a merge commit) once GitHub is green, and only if the pull request still points at the commit it sent. Otherwise a person clicks merge.</td></tr>
+<tr><td><code>auto_merge</code></td><td><code>false</code></td><td><code>true</code>: git land merges the batch pull request (a merge commit) once GitHub is green, and only if the pull request still points at the commit it sent, every job of the local run succeeded there, and <code>develop</code> is still the commit the batch was tested on. Then <strong>one batch is on GitHub at a time</strong>: the next one waits until it is decided. Needs a repository that allows merge commits; in a squash-only one the green pull request waits for a person. Pull requests of unknown branches are merged on their own checks, whatever landed since. <code>false</code>: a person clicks merge.</td></tr>
 <tr><td><code>delete_landed_branches</code></td><td><code>false</code></td><td><code>true</code>: delete the source branches after their batch has landed.</td></tr>
 <tr><td><code>regular_label</code></td><td><code>"land:unverified-locally"</code></td><td>Label put on pull requests of unknown branches, so it is clear why they skipped the batch.</td></tr>
 </tbody></table></div>
