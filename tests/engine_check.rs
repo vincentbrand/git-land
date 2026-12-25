@@ -1562,8 +1562,11 @@ fn a_step_condition_on_untrusted_context_is_never_green() {
         pair("unknown", "untrusted-context")
     );
     let argv = setup.last_argv();
-    let at = argv.iter().position(|arg| arg == "--env").expect("--env");
-    assert_eq!(argv[at + 1], "GITHUB_REPOSITORY=acme/app");
+    assert!(
+        argv.windows(2)
+            .any(|pair| pair == ["--env", "GITHUB_REPOSITORY=acme/app"]),
+        "{argv:?}"
+    );
     // Another repository name is another answer.
     let (_, again) = setup.json("auto-pass", &[]);
     assert_eq!(again["cached"], true);

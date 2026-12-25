@@ -550,7 +550,7 @@ pub fn run(
                 // behind, and one that was being created appears late.
                 // Not only after a SIGKILL: an act that obeys SIGTERM
                 // does not always get to remove what it started.
-                let sweep = super::containers::sweep_run(workdir);
+                let sweep = super::containers::sweep_run(workdir, timed_out);
                 if !sweep.confirmed_clean {
                     eprintln!(
                         "git-land: warning: cannot confirm that the stopped act run left no container behind: {}",

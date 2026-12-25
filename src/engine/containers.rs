@@ -32,14 +32,18 @@ use std::time::{Duration, Instant};
 
 use crate::context::Context;
 
-/// How long a stopped run is swept for, in seconds (default 15).
+/// How long a stopped run is swept for, in seconds (default 25).
 pub const ENV_SWEEP_SECONDS: &str = "GIT_LAND_ACT_SWEEP_SECONDS";
-const DEFAULT_SWEEP: Duration = Duration::from_secs(15);
+const DEFAULT_SWEEP: Duration = Duration::from_secs(25);
 /// Pause between two passes.
 const PASS_INTERVAL: Duration = Duration::from_millis(750);
 /// Consecutive passes that find nothing before the run counts as clean
 /// (with the pauses: about three seconds in which nothing appeared).
 const CLEAN_PASSES: usize = 4;
+/// The same after a timeout, while no container has been seen at all: they
+/// may still be on their way. On a cold Docker they took more than three
+/// seconds after act was gone.
+const PATIENT_PASSES: usize = 12;
 /// One `docker` call gets this long.
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -225,7 +229,9 @@ fn sweep_budget() -> Duration {
 /// most for the sweep budget. A pass that Docker fails does not count as
 /// clean. Call it when act and its process group are gone, so nothing
 /// creates a container any more except a request already under way.
-pub fn sweep_run(workdir: &Path) -> Sweep {
+/// `patient`: nobody is waiting at the keyboard, look longer
+/// ([`PATIENT_PASSES`]).
+pub fn sweep_run(workdir: &Path, patient: bool) -> Sweep {
     let mut sweep = Sweep::default();
     let Some(workdir) = workdir.to_str() else {
         sweep.problem = Some("the checkout's path is not valid UTF-8".to_string());
@@ -260,7 +266,12 @@ pub fn sweep_run(workdir: &Path) -> Sweep {
                 sweep.problem = Some(problem);
             }
         }
-        if clean >= CLEAN_PASSES {
+        let enough = if patient && sweep.removed.is_empty() {
+            PATIENT_PASSES
+        } else {
+            CLEAN_PASSES
+        };
+        if clean >= enough {
             sweep.confirmed_clean = true;
             sweep.problem = None;
             break;
