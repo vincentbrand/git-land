@@ -109,6 +109,11 @@ pub fn act_args(
         "--rm".into(),
         format!("--pull={}", settings.pull).into(),
         "--action-offline-mode".into(),
+        // act would load a committed `.env` into every job and run
+        // workflows in subdirectories; GitHub does neither.
+        "--env-file".into(),
+        "/dev/null".into(),
+        "--no-recurse".into(),
     ];
     // The whole map, not only the config's part: what act reads from an
     // actrc and what preflight believes must never differ.

@@ -570,10 +570,17 @@ pub fn check_commit_with(
                     .reason_code()
                     .is_some_and(reason::reason_is_deterministic)
         });
-    // The key is taken again: an image the run pulled has its id now.
-    if let (Some(_), Some(version)) = (&key, &version) {
-        if let Some(key) = cache::key(ctx, &tree, version)? {
-            cache::record(ctx, &key, &mut result, deterministic)?;
+    // The key is taken again: an image the run pulled has its id now. When
+    // anything else changed meanwhile (an image tag moved, the secrets file
+    // was edited) nobody knows what the run used, and nothing is stored.
+    // Nor is the result of a job that reads the commit history: it does
+    // not belong to the tree alone.
+    if let (Some(before), Some(version)) = (&key, &version) {
+        if let Some(after) = cache::key(ctx, &tree, version)? {
+            if cache::same_inputs(before, &after) {
+                let storable = deterministic && !planned.reads_history;
+                cache::record(ctx, &after, &mut result, storable)?;
+            }
         }
     }
     apply_overrides(&mut result, overrides)?;

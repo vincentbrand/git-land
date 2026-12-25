@@ -70,7 +70,7 @@ use crate::state::db::Migration;
 use super::{classify, plan, reason, workflow, CheckResult, Verdict};
 
 /// Bump when the engine's logic changes what a stored result would be.
-pub const ENGINE_VERSION: u32 = 2;
+pub const ENGINE_VERSION: u32 = 3;
 
 pub const MIGRATIONS: &[Migration] = &[
     (
@@ -244,6 +244,27 @@ pub fn key(ctx: &Context, tree: &str, act_version: &str) -> Result<Option<String
     ))
 }
 
+/// Do a key taken before a run and one taken after it describe the same
+/// inputs? They may differ in one way: an image that was absent is there
+/// now, because the run pulled it.
+pub fn same_inputs(before: &str, after: &str) -> bool {
+    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
+    let (Some(mut before), Some(after)) = (parse(before), parse(after)) else {
+        return false;
+    };
+    if let (Some(old), Some(new)) = (
+        before.get_mut("images").and_then(|v| v.as_object_mut()),
+        after.get("images").and_then(|v| v.as_object()),
+    ) {
+        for (name, id) in old.iter_mut().filter(|(_, id)| *id == ABSENT) {
+            if let Some(now) = new.get(name) {
+                *id = now.clone();
+            }
+        }
+    }
+    before == after
+}
+
 /// The stored result for `key`, marked as cached.
 pub fn lookup(ctx: &Context, key: &str) -> Result<Option<CheckResult>> {
     if !ctx.state().db_path().is_file() {
@@ -332,4 +353,22 @@ pub fn record(ctx: &Context, key: &str, result: &mut CheckResult, storable: bool
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_inputs;
+
+    #[test]
+    fn only_a_pulled_image_may_change_during_a_run() {
+        let key = |id: &str, hash: &str| {
+            serde_json::json!({"images": {"node:22": id}, "secrets_file": hash}).to_string()
+        };
+        assert!(same_inputs(&key("sha256:1", "a"), &key("sha256:1", "a")));
+        assert!(same_inputs(&key("absent", "a"), &key("sha256:1", "a")));
+        assert!(!same_inputs(&key("sha256:1", "a"), &key("sha256:2", "a")));
+        assert!(!same_inputs(&key("sha256:1", "a"), &key("absent", "a")));
+        assert!(!same_inputs(&key("absent", "a"), &key("sha256:1", "b")));
+        assert!(!same_inputs("not json", "not json"));
+    }
 }

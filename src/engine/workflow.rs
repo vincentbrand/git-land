@@ -43,8 +43,41 @@ pub struct Job {
     pub body: Refs,
     /// The job's own `if:` reads the `needs` context.
     pub if_reads_needs: bool,
+    /// What the steps do that depends on where they run.
+    pub steps: Steps,
+    /// The names under `secrets:` of a reusable-workflow call; `None` when
+    /// there is no such mapping (`secrets: inherit` included).
+    pub passes_secrets: Option<BTreeSet<String>>,
     /// Something in the job this reader does not understand.
     pub unreadable: Option<String>,
+}
+
+/// Facts about the steps of a job (or of a local composite action) beyond
+/// the contexts they read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Steps {
+    /// `uses: ./path` steps: actions in the repository itself.
+    pub local_actions: BTreeSet<String>,
+    /// Why a step cannot do locally what it does on GitHub.
+    pub problem: Option<String>,
+    /// A git command that needs more than the checked-out commit.
+    pub history: Option<String>,
+    /// A checkout step asks for the whole history (`fetch-depth: 0`).
+    pub full_history: bool,
+}
+
+impl Steps {
+    pub fn merge(&mut self, other: &Steps) {
+        self.local_actions
+            .extend(other.local_actions.iter().cloned());
+        if self.problem.is_none() {
+            self.problem.clone_from(&other.problem);
+        }
+        if self.history.is_none() {
+            self.history.clone_from(&other.history);
+        }
+        self.full_history |= other.full_history;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +86,9 @@ pub enum RunsOn {
     Labels(Vec<String>),
     /// Exactly `${{ matrix.<key> }}`.
     MatrixKey(String),
+    /// Exactly `${{ vars.<NAME> || '<label>' }}`: a repository variable
+    /// (upper case) that picks the runner, with a literal default.
+    VarOr { var: String, label: String },
     /// Any other expression, or a shape without labels (`group:` only).
     Unresolved(String),
     /// No `runs-on` (a reusable-workflow call has none).
@@ -91,10 +127,30 @@ pub struct Refs {
     /// The subset of `github` read inside an `if:` (a condition decides
     /// whether work happens; elsewhere the value is only passed on).
     pub cond_github: BTreeSet<String>,
+    /// Names below `env.`, upper case (`*` for a computed one).
+    pub env: BTreeSet<String>,
+    /// The subset of `env` read inside an `if:`.
+    pub cond_env: BTreeSet<String>,
+    /// Names below `runner.` read inside an `if:`, lower case.
+    pub cond_runner: BTreeSet<String>,
+    /// An `if:` reads `inputs`.
+    pub cond_inputs: bool,
+    /// `env:` entries by name, upper case, with what each value reads:
+    /// `(github paths, env names)`.
+    pub env_defs: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
 }
 
 impl Refs {
-    fn merge(&mut self, other: &Refs) {
+    pub fn merge(&mut self, other: &Refs) {
+        self.env.extend(other.env.iter().cloned());
+        self.cond_env.extend(other.cond_env.iter().cloned());
+        self.cond_runner.extend(other.cond_runner.iter().cloned());
+        self.cond_inputs |= other.cond_inputs;
+        for (name, (github, env)) in &other.env_defs {
+            let entry = self.env_defs.entry(name.clone()).or_default();
+            entry.0.extend(github.iter().cloned());
+            entry.1.extend(env.iter().cloned());
+        }
         self.secrets.extend(other.secrets.iter().cloned());
         self.vars.extend(other.vars.iter().cloned());
         self.github.extend(other.github.iter().cloned());
@@ -138,7 +194,10 @@ pub fn parse(file: &str, text: &str) -> Result<Workflow, String> {
                 }
                 "on" => events = parse_on(value)?,
                 "jobs" => jobs_node = Some(value),
-                "env" => scan_tree(value, false, &mut workflow_env),
+                "env" => {
+                    scan_tree(value, false, &mut workflow_env);
+                    define_env(value, &mut workflow_env);
+                }
                 "permissions" => workflow_id_token = grants_id_token(value),
                 _ => {}
             },
@@ -196,16 +255,24 @@ fn parse_job(id: String, node: &Yaml, workflow_env: &Refs, workflow_id_token: bo
         if_refs: Refs::default(),
         body: workflow_env.clone(),
         if_reads_needs: false,
+        steps: Steps::default(),
+        passes_secrets: None,
         unreadable: None,
     };
     let Some(map) = node.as_hash() else {
         job.unreadable = Some("the job is not a mapping".to_string());
         return job;
     };
-    scan_tree(node, false, &mut job.refs);
     for (key, value) in map {
         let Some(key) = key.as_str() else { continue };
-        if key != "if" {
+        // `concurrency` names a queue on GitHub; the job never sees it.
+        // `runs-on: ${{ vars.X || 'label' }}` is judged as a runner.
+        let judged_elsewhere = match key {
+            "if" | "concurrency" => true,
+            "runs-on" => matches!(parse_runs_on(value), RunsOn::VarOr { .. }),
+            _ => false,
+        };
+        if !judged_elsewhere {
             scan_tree(value, false, &mut job.body);
         }
         match key {
@@ -234,6 +301,15 @@ fn parse_job(id: String, node: &Yaml, workflow_env: &Refs, workflow_id_token: bo
             "runs-on" => job.runs_on = parse_runs_on(value),
             "container" => job.has_container = !matches!(value, Yaml::Null),
             "permissions" => job.id_token = grants_id_token(value),
+            "steps" => job.steps = scan_steps(value),
+            "secrets" => {
+                job.passes_secrets = value.as_hash().map(|map| {
+                    map.keys()
+                        .filter_map(scalar)
+                        .map(|name| name.to_ascii_uppercase())
+                        .collect()
+                });
+            }
             "strategy" => {
                 if let Some(matrix) = value
                     .as_hash()
@@ -245,7 +321,240 @@ fn parse_job(id: String, node: &Yaml, workflow_env: &Refs, workflow_id_token: bo
             _ => {}
         }
     }
+    job.refs = job.body.clone();
+    job.refs.merge(&job.if_refs);
     job
+}
+
+/// A local action (`action.yml`): what a job that uses it reads and does.
+/// Only a composite action has steps of its own; a JavaScript or Docker
+/// action runs the same code here and on GitHub.
+pub fn parse_action(text: &str) -> Result<(Refs, Steps), String> {
+    let documents = YamlLoader::load_from_str(text).map_err(|err| err.to_string())?;
+    let root = match documents.as_slice() {
+        [one] => one,
+        _ => return Err("not a single YAML document".to_string()),
+    };
+    if has_merge_key(root) {
+        return Err("YAML merge keys (`<<`) are not supported".to_string());
+    }
+    let get = |node: &Yaml, key: &str| -> Option<Yaml> {
+        node.as_hash()?.get(&Yaml::String(key.into())).cloned()
+    };
+    let runs = get(root, "runs").ok_or_else(|| "no `runs` mapping".to_string())?;
+    let mut refs = Refs::default();
+    if let Some(inputs) = get(root, "inputs") {
+        scan_tree(&inputs, false, &mut refs);
+    }
+    scan_tree(&runs, false, &mut refs);
+    let steps = get(&runs, "steps").map_or_else(Steps::default, |steps| scan_steps(&steps));
+    Ok((refs, steps))
+}
+
+/// Actions that ask GitHub, or the remote, which files a pull request
+/// changes. Neither can be asked about a branch that is only local.
+const CHANGED_FILES_ACTIONS: &[&str] = &[
+    "dorny/paths-filter",
+    "tj-actions/changed-files",
+    "step-security/changed-files",
+    "tj-actions/verify-changed-files",
+];
+
+fn scan_steps(steps: &Yaml) -> Steps {
+    let mut out = Steps::default();
+    let mut problem = |text: String| {
+        out.problem.get_or_insert(text);
+    };
+    let mut local_actions = BTreeSet::new();
+    let mut history = None;
+    let mut full_history = false;
+    let key = |name: &str| Yaml::String(name.to_string());
+    for step in steps.as_vec().into_iter().flatten() {
+        let Some(step) = step.as_hash() else { continue };
+        if let Some(uses) = step.get(&key("uses")).and_then(scalar) {
+            let name = uses.split('@').next().unwrap_or("").to_ascii_lowercase();
+            let with = |wanted: &str| {
+                step.get(&key("with"))
+                    .and_then(Yaml::as_hash)
+                    .and_then(|with| with.get(&key(wanted)))
+                    .and_then(scalar)
+            };
+            if uses.starts_with("./") {
+                local_actions.insert(uses.clone());
+            } else if name == "actions/checkout" {
+                for input in ["ref", "repository"] {
+                    if with(input).is_some_and(|value| value.contains("${{")) {
+                        problem(format!(
+                            "checks out a computed `{input}`, which act fetches from GitHub instead of using the local commit"
+                        ));
+                    }
+                }
+                full_history |= with("fetch-depth").is_some_and(|depth| depth.trim() == "0");
+            } else if CHANGED_FILES_ACTIONS.contains(&name.as_str()) {
+                problem(format!(
+                    "{name} asks GitHub which files the pull request changes; there is no pull request yet"
+                ));
+            }
+        }
+        if let Some(script) = step.get(&key("run")).and_then(scalar) {
+            if reads_shell_variable(&script, "ACT") {
+                problem("a script reads $ACT, which is only set by act".to_string());
+            }
+            for command in git_commands(&script) {
+                match git_needs(&command) {
+                    GitNeeds::Commit => {}
+                    GitNeeds::History => {
+                        history.get_or_insert(format!("git {}", command.join(" ")));
+                    }
+                    GitNeeds::Never(why) => {
+                        problem(format!("runs `git {}`, {why}", command.join(" ")));
+                    }
+                }
+            }
+        }
+    }
+    out.local_actions = local_actions;
+    out.history = history;
+    out.full_history = full_history;
+    out
+}
+
+/// Does a shell script read `$NAME` or `${NAME...}`?
+fn reads_shell_variable(script: &str, name: &str) -> bool {
+    script.match_indices('$').any(|(at, _)| {
+        let rest = &script[at + 1..];
+        let rest = rest.strip_prefix('{').unwrap_or(rest);
+        rest.strip_prefix(name).is_some_and(|after| {
+            !after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    })
+}
+
+/// The git commands of a shell script, as the words after `git` with
+/// git's own options removed. Reading, not parsing: a command that is
+/// built at run time is not seen.
+fn git_commands(script: &str) -> Vec<Vec<String>> {
+    let joined = script.replace("\\\n", " ");
+    let mut out = Vec::new();
+    for line in joined.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        for part in line.split(['|', ';', '&', '(', ')', '`']) {
+            let words: Vec<&str> = part
+                .split_whitespace()
+                .map(|word| word.trim_matches(|c| c == '"' || c == '\''))
+                .collect();
+            let Some(at) = words.iter().position(|word| {
+                *word == "git" || word.ends_with("/git") || word.ends_with("=git")
+            }) else {
+                continue;
+            };
+            // `echo git ...`, `apt-get install git`: not a command.
+            let plain = words[..at].iter().all(|word| {
+                word.contains('=')
+                    || matches!(
+                        *word,
+                        "if" | "then"
+                            | "else"
+                            | "elif"
+                            | "while"
+                            | "until"
+                            | "do"
+                            | "!"
+                            | "["
+                            | "[["
+                            | "test"
+                            | "-n"
+                            | "-z"
+                            | "exec"
+                            | "time"
+                            | "sudo"
+                            | "command"
+                            | "env"
+                            | "{"
+                    )
+                    || word.ends_with('$')
+            });
+            if !plain {
+                continue;
+            }
+            let mut rest = words[at + 1..].iter();
+            let mut command: Vec<String> = Vec::new();
+            while let Some(word) = rest.next() {
+                match *word {
+                    "-C" | "-c" | "--git-dir" | "--work-tree" => {
+                        rest.next();
+                    }
+                    option if option.starts_with('-') => {}
+                    first => {
+                        command.push(first.to_string());
+                        command.extend(rest.by_ref().map(|word| word.to_string()));
+                    }
+                }
+            }
+            if !command.is_empty() {
+                out.push(command);
+            }
+        }
+    }
+    out
+}
+
+enum GitNeeds {
+    /// The commit that is checked out is enough.
+    Commit,
+    /// Older commits or the target branch.
+    History,
+    /// Something a local checkout does not have, or has differently.
+    Never(&'static str),
+}
+
+fn git_needs(command: &[String]) -> GitNeeds {
+    let arguments = &command[1..];
+    let one_commit = || {
+        arguments.iter().enumerate().any(|(index, word)| {
+            matches!(word.as_str(), "-1" | "-n1" | "--max-count=1")
+                || (word == "-n" && arguments.get(index + 1).is_some_and(|n| n == "1"))
+        })
+    };
+    // On GitHub HEAD is the merge of the pull request, whose first parent
+    // is the target branch; locally it is the branch itself.
+    if arguments
+        .iter()
+        .any(|word| word.contains("HEAD^") || word.contains("HEAD~"))
+    {
+        return GitNeeds::Never(
+            "and the commits before HEAD are not the same locally as on GitHub, where HEAD is a merge",
+        );
+    }
+    match command[0].as_str() {
+        "fetch" | "pull" | "push" | "ls-remote" | "remote" => {
+            GitNeeds::Never("but a local check has no remote")
+        }
+        "describe" | "tag" => GitNeeds::Never("but a local check has no tags"),
+        "log" | "shortlog" | "rev-list" if one_commit() => GitNeeds::Commit,
+        "log" | "shortlog" | "rev-list" | "merge-base" | "blame" | "cherry" | "show-branch"
+        | "whatchanged" => GitNeeds::History,
+        "diff" | "diff-tree" | "show" | "checkout" | "switch" | "rev-parse" | "cat-file"
+        | "worktree" | "archive" | "ls-tree" | "restore" | "merge" | "rebase"
+            if arguments.iter().any(|word| {
+                let lower = word.to_ascii_lowercase();
+                word.contains("..") && !word.contains("../") && !word.ends_with("..")
+                    || word.contains("origin/")
+                    || word.contains("refs/remotes")
+                    || ["base.sha", "base_ref", "base_sha", "$base", "${base"]
+                        .iter()
+                        .any(|name| lower.contains(name))
+            }) =>
+        {
+            GitNeeds::History
+        }
+        _ => GitNeeds::Commit,
+    }
 }
 
 fn parse_runs_on(value: &Yaml) -> RunsOn {
@@ -279,6 +588,10 @@ fn parse_runs_on(value: &Yaml) -> RunsOn {
         other => match scalar(other) {
             Some(text) => match matrix_key(&text) {
                 Some(key) => RunsOn::MatrixKey(key),
+                None if var_or_label(&text).is_some() => {
+                    let (var, label) = var_or_label(&text).unwrap_or_default();
+                    RunsOn::VarOr { var, label }
+                }
                 None if text.contains("${{") => RunsOn::Unresolved(text),
                 None if text.trim().is_empty() => RunsOn::Unresolved("an empty label".to_string()),
                 None => RunsOn::Labels(vec![text]),
@@ -297,6 +610,21 @@ fn matrix_key(text: &str) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     plain.then(|| key.to_string())
+}
+
+/// `(NAME, label)` when `text` is exactly `${{ vars.NAME || 'label' }}`.
+fn var_or_label(text: &str) -> Option<(String, String)> {
+    let inner = text.trim().strip_prefix("${{")?.strip_suffix("}}")?;
+    let (var, label) = inner.split_once("||")?;
+    let var = var.trim().strip_prefix("vars.")?;
+    let label = label.trim().strip_prefix('\'')?.strip_suffix('\'')?;
+    let plain = |text: &str, extra: &[u8]| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
+    };
+    (plain(var, b"") && plain(label, b"-.")).then(|| (var.to_ascii_uppercase(), label.to_string()))
 }
 
 fn parse_matrix(node: &Yaml) -> Matrix {
@@ -516,9 +844,24 @@ fn scan_tree(node: &Yaml, whole: bool, refs: &mut Refs) {
         Yaml::Hash(map) => {
             for (key, value) in map {
                 scan_tree(value, key.as_str() == Some("if"), refs);
+                if key.as_str() == Some("env") {
+                    define_env(value, refs);
+                }
             }
         }
         _ => {}
+    }
+}
+
+/// Note what each entry of an `env:` mapping is computed from.
+fn define_env(node: &Yaml, refs: &mut Refs) {
+    for (name, value) in node.as_hash().into_iter().flatten() {
+        let Some(name) = scalar(name) else { continue };
+        let mut found = Refs::default();
+        scan_tree(value, false, &mut found);
+        let entry = refs.env_defs.entry(name.to_ascii_uppercase()).or_default();
+        entry.0.extend(found.github);
+        entry.1.extend(found.env);
     }
 }
 
@@ -582,8 +925,19 @@ fn scan_expression(expression: &str, condition: bool, refs: &mut Refs) {
     if github_dynamic {
         found.github.insert("*".to_string());
     }
+    for (name, _) in context_uses(&lower, "env") {
+        found
+            .env
+            .insert(name.map_or_else(|| "*".to_string(), |name| name.to_ascii_uppercase()));
+    }
     if condition {
         found.cond_github = found.github.clone();
+        found.cond_env = found.env.clone();
+        found.cond_runner = context_uses(&lower, "runner")
+            .into_iter()
+            .map(|(name, _)| name.unwrap_or_else(|| "*".to_string()))
+            .collect();
+        found.cond_inputs = !word_positions(&lower, "inputs").is_empty();
     }
     refs.merge(&found);
 }

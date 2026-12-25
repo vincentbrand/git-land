@@ -29,6 +29,9 @@ struct Pattern {
     #[serde(default)]
     starts_with: String,
     reason: String,
+    /// Does not count in what a job printed.
+    #[serde(default)]
+    act_only: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +117,8 @@ struct Line {
     job_result: Option<String>,
     dryrun: Option<bool>,
     exec_ns: u64,
+    /// Printed by the job, not said by act.
+    raw: bool,
 }
 
 fn parse_line(text: &str) -> Option<Line> {
@@ -149,6 +154,7 @@ fn parse_line(text: &str) -> Option<Line> {
             .get("executionTime")
             .and_then(Value::as_u64)
             .unwrap_or(0),
+        raw: object.get("raw_output").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -191,7 +197,7 @@ fn classify_leg(lines: &[&Line]) -> Leg {
     };
     if let Some(skip) = lines
         .iter()
-        .find(|line| line.msg.contains(&rules.skip_marker))
+        .find(|line| !line.raw && line.msg.contains(&rules.skip_marker))
     {
         return unknown(
             reason::UNSUPPORTED_RUNNER,
@@ -226,7 +232,9 @@ fn classify_leg(lines: &[&Line]) -> Leg {
         line.step_result.as_deref() == Some("failure")
             && line.stage.as_deref() == Some("Main")
             && !lines[..*index].iter().any(|earlier| {
-                earlier.msg == rules.continue_marker && earlier.step_id == line.step_id
+                !earlier.raw
+                    && earlier.msg == rules.continue_marker
+                    && earlier.step_id == line.step_id
             })
     });
     let setup_failed = lines
@@ -276,21 +284,24 @@ fn classify_leg(lines: &[&Line]) -> Leg {
         "failure" => {
             if let Some((_, failed)) = failed_step {
                 let step = failed.step.clone().unwrap_or_else(|| "?".to_string());
-                let text: String = lines
-                    .iter()
-                    .filter(|line| {
-                        line.step_id == failed.step_id
-                            && line.stage.as_deref() == Some("Main")
-                            && line.level != "debug"
-                    })
-                    .map(|line| line.msg.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                return match rules
-                    .demote_step_failure
-                    .iter()
-                    .find(|pattern| text.contains(pattern.contains.as_str()))
-                {
+                let text = |by_act: bool| {
+                    lines
+                        .iter()
+                        .filter(|line| {
+                            line.step_id == failed.step_id
+                                && line.stage.as_deref() == Some("Main")
+                                && line.level != "debug"
+                                && !(by_act && line.raw)
+                        })
+                        .map(|line| line.msg.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let (all, by_act) = (text(false), text(true));
+                return match rules.demote_step_failure.iter().find(|pattern| {
+                    let text = if pattern.act_only { &by_act } else { &all };
+                    text.contains(pattern.contains.as_str())
+                }) {
                     Some(pattern) => Leg::Unknown {
                         reason: Reason::new(
                             reason::intern(&pattern.reason).unwrap_or(reason::UNRECOGNISED_OUTPUT),
@@ -764,6 +775,24 @@ fn run_rule(lines: &[Line], unparsable: Option<&str>, out: &RunOutput) -> Option
     }
 }
 
+/// True when act's one and only error is that its cleanup failed. act wraps
+/// it as `Error occurred running finally: … (original error: <nil>)`; an
+/// original error other than `<nil>` is an error of the job itself.
+/// Only act's own stderr is read, never the output of a job.
+fn only_cleanup_failed(stderr: &str) -> bool {
+    let mut errors = stderr
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Error: "));
+    let Some(error) = errors.next() else {
+        return false;
+    };
+    let mut originals = error.split("(original error: ").skip(1).peekable();
+    errors.next().is_none()
+        && error.starts_with("Error occurred running finally: ")
+        && originals.peek().is_some()
+        && originals.all(|original| original.trim_end().starts_with("<nil>)"))
+}
+
 /// Classify one run. The result has one entry per planned job, in plan
 /// order, followed by one entry per job that act ran although nobody
 /// planned it.
@@ -828,7 +857,22 @@ pub fn classify(plan: &[PlannedJob], out: &RunOutput, mode: IfSkipped) -> Vec<Ou
         .iter()
         .any(|line| line.job_result.as_deref() == Some("failure"));
     let exit_ok = out.exit_code == Some(0);
-    if exit_ok == failure_printed {
+    if !exit_ok && !failure_printed && only_cleanup_failed(out.stderr) {
+        // Every job was over and act says none had an error; Docker was
+        // too slow or unwilling to remove a container. As with a timeout,
+        // complete success evidence survives and nothing else does.
+        let cleanup = Reason::new(
+            reason::INFRA_CLEANUP_FAILED,
+            "act could not remove its containers after the jobs ended (Docker is slow or unreachable)",
+        );
+        for (job, outcome) in plan.iter().zip(&mut outcomes) {
+            let complete = outcome.status == Status::Green
+                && job.leaves.iter().all(|leaf| leaf.legs != Legs::Unknown);
+            if !complete && outcome.status == Status::Green {
+                demote(outcome, &cleanup);
+            }
+        }
+    } else if exit_ok == failure_printed {
         let mismatch = Reason::new(
             reason::EXIT_CODE_MISMATCH,
             if exit_ok {

@@ -303,6 +303,21 @@ impl Scratch {
         for branch in branches.lines().filter(|line| !line.is_empty()) {
             git.run(["update-ref", "-d", branch])?;
         }
+        // act copies files and leaves empty directories out. Without one
+        // loose ref the job's `.git` has no `refs/`, and git says "not a
+        // git repository" in every job: `test -z "$(git status
+        // --porcelain)"` passes whatever the job changed.
+        git.run(["update-ref", "refs/git-land/head", "HEAD"])?;
+        // The target branch under the name it has in a clone, so a diff
+        // against it works. There is still no remote to push to.
+        if let Some(base) = crate::engine::plan::base_sha(ctx) {
+            let target = &ctx.config.target;
+            git.run([
+                "update-ref",
+                &format!("refs/remotes/{}/{}", target.remote, target.branch),
+                &base,
+            ])?;
+        }
         Ok(())
     }
 

@@ -191,7 +191,7 @@ pub(crate) fn slug_of_url(url: &str) -> Option<String> {
 
 /// The target branch's tip: the remote-tracking ref, else the local
 /// branch.
-fn base_sha(ctx: &Context) -> Option<String> {
+pub(crate) fn base_sha(ctx: &Context) -> Option<String> {
     let target = &ctx.config.target;
     let git = ctx.git();
     [
@@ -420,6 +420,8 @@ pub struct PlannedJob {
     /// that really failed in one of the other jobs still makes the call
     /// red.
     pub own_flagged: bool,
+    /// A step runs a git command that needs older commits.
+    pub reads_history: bool,
 }
 
 /// The jobs expected for the event.
@@ -429,6 +431,9 @@ pub struct Plan {
     /// Why there is nothing to run although nothing is wrong with a job,
     /// e.g. no workflow listens to the event.
     pub empty_reason: Option<Reason>,
+    /// A job looks at the commit history: its result does not belong to
+    /// the tree alone and must not be reused for another commit.
+    pub reads_history: bool,
 }
 
 /// Read the workflow directory of `workdir` and plan the check.
@@ -534,7 +539,12 @@ pub fn plan_files(
             ),
         ))
     };
-    Plan { jobs, empty_reason }
+    let reads_history = jobs.iter().any(|job| job.reads_history);
+    Plan {
+        jobs,
+        empty_reason,
+        reads_history,
+    }
 }
 
 fn leaf_of(prefix: String, job: &Job, needs: Vec<String>) -> Leaf {
@@ -556,12 +566,50 @@ fn leaf_of(prefix: String, job: &Job, needs: Vec<String>) -> Leaf {
     }
 }
 
+/// `job` with the local actions its steps use read in, theirs included.
+/// An action that cannot be read is a problem of the job.
+fn with_local_actions(job: &Job, read: &dyn Fn(&str) -> Option<String>) -> Job {
+    let mut job = job.clone();
+    let mut seen = BTreeSet::new();
+    let mut queue: Vec<String> = job.steps.local_actions.iter().cloned().collect();
+    while let Some(uses) = queue.pop() {
+        if !seen.insert(uses.clone()) {
+            continue;
+        }
+        let dir = uses.trim_end_matches('/');
+        let found = ["action.yml", "action.yaml"]
+            .iter()
+            .find_map(|name| read(&format!("{dir}/{name}")));
+        let action = match found {
+            Some(text) => workflow::parse_action(&text),
+            // An action that is only a Dockerfile has no steps to judge.
+            None if read(&format!("{dir}/Dockerfile")).is_some() => continue,
+            None => Err("there is no action.yml in the commit".to_string()),
+        };
+        match action {
+            Ok((refs, steps)) => {
+                queue.extend(steps.local_actions.iter().cloned());
+                job.body.merge(&refs);
+                job.refs.merge(&refs);
+                job.steps.merge(&steps);
+            }
+            Err(why) => {
+                job.steps
+                    .problem
+                    .get_or_insert(format!("uses {uses}, which cannot be read ({why})"));
+            }
+        }
+    }
+    job
+}
+
 fn plan_job(
     wf: &Workflow,
     job: &Job,
     settings: &Settings,
     read_callee: &dyn Fn(&str) -> Option<String>,
 ) -> PlannedJob {
+    let job = &with_local_actions(job, read_callee);
     let own = leaf_of(wf.name.clone(), job, Vec::new());
     let mut planned = PlannedJob {
         key: format!("{}/{}", wf.file, job.id),
@@ -577,12 +625,13 @@ fn plan_job(
         if_untrusted: job
             .if_expr
             .as_ref()
-            .and_then(|_| if_untrusted(wf, job, settings)),
+            .and_then(|_| if_untrusted(wf, job, settings, read_callee)),
         leaves: vec![own.clone()],
         own,
         reusable: job.uses.is_some(),
         preflight: job_rules(job, settings),
         own_flagged: true,
+        reads_history: job.steps.history.is_some(),
     };
     let Some(uses) = &job.uses else {
         return planned;
@@ -626,9 +675,24 @@ fn plan_job(
         .iter()
         .map(|inner| leaf_of(prefix.clone(), inner, inner.needs.clone()))
         .collect();
+    // A called workflow sees the secrets it is handed, under the names the
+    // caller gives them. What the caller itself reads is judged above.
+    let mut inside = settings.clone();
+    if let Some(passed) = &job.passes_secrets {
+        inside.secrets.retain(|name| name == "GITHUB_TOKEN");
+        inside.secrets.extend(passed.iter().cloned());
+    }
+    let settings = &inside;
     if planned.preflight.is_none() {
         planned.own_flagged = false;
         for (inner, leaf) in callee.jobs.iter().zip(&mut planned.leaves) {
+            let mut inner = with_local_actions(inner, read_callee);
+            planned.reads_history |= inner.steps.history.is_some();
+            if inner.body.cond_inputs {
+                // Its inputs are what the caller passes.
+                inner.body.github.extend(job.body.github.iter().cloned());
+            }
+            let inner = &inner;
             let hit = if inner.uses.is_some() {
                 unsupported(
                     "calls another workflow in turn; nested calls are not judged locally"
@@ -668,7 +732,22 @@ fn job_rules(job: &Job, settings: &Settings) -> Option<Reason> {
     if let Some(text) = missing_inputs(&job.refs, settings) {
         return Some(Reason::new(reason::MISSING_SECRET, text));
     }
-    untrusted_context(&job.body, settings).map(|text| Reason::new(reason::UNTRUSTED_CONTEXT, text))
+    untrusted_context(&job.body, settings)
+        .or_else(|| untrusted_steps(job))
+        .map(|text| Reason::new(reason::UNTRUSTED_CONTEXT, text))
+}
+
+/// Something the steps do that works differently here than on GitHub.
+fn untrusted_steps(job: &Job) -> Option<String> {
+    if let Some(problem) = &job.steps.problem {
+        return Some(problem.clone());
+    }
+    match &job.steps.history {
+        Some(command) if !job.steps.full_history => Some(format!(
+            "runs `{command}`, which needs commits GitHub does not check out without `fetch-depth: 0`; they are there locally"
+        )),
+        _ => None,
+    }
 }
 
 fn runner_rule(job: &Job, settings: &Settings) -> Option<Reason> {
@@ -691,6 +770,15 @@ fn runner_rule(job: &Job, settings: &Settings) -> Option<Reason> {
                 ))
             }
         },
+        RunsOn::VarOr { var, .. } if settings.vars.contains(var) => {
+            return Some(Reason::new(
+                reason::RUNNER_UNRESOLVED,
+                format!("runs-on reads vars.{var}, which act.vars_file sets; remove it there to use the label written in the workflow"),
+            ))
+        }
+        // Not set here, so act uses the literal. Which machine GitHub
+        // picks is its own choice; the job is the same.
+        RunsOn::VarOr { label, .. } => vec![label.clone()],
         RunsOn::Unresolved(what) => {
             return Some(Reason::new(
                 reason::RUNNER_UNRESOLVED,
@@ -793,12 +881,11 @@ pub fn github_trusted(path: &str, settings: &Settings) -> bool {
 
 /// Does the local event payload hold a usable value for
 /// `github.event.<...>`? More than what is trusted in a condition: the
-/// two commit ids and the number are there to be passed on (to a
-/// checkout or a diff), although the number is not the real one.
+/// two commit ids are there to be passed on (to a diff). The number is
+/// not: there is no pull request yet, and number 1 is somebody else's.
 fn event_provided(path: &str, settings: &Settings) -> bool {
     github_trusted(path, settings)
         || match path {
-            "event.number" | "event.pull_request.number" => true,
             "event.pull_request.head.sha" => settings.head_sha.is_some(),
             "event.pull_request.base.sha" => settings.base_sha.is_some(),
             _ => false,
@@ -834,10 +921,38 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
             repository_hint(path)
         ));
     }
+    if let Some(name) = body
+        .cond_runner
+        .iter()
+        .find(|name| !matches!(name.as_str(), "os" | "temp" | "tool_cache" | "debug"))
+    {
+        return Some(format!(
+            "a step's `if:` reads runner.{name}, which describes this machine; the step could be skipped here and run on GitHub"
+        ));
+    }
+    if let Some(why) = body
+        .cond_env
+        .iter()
+        .find_map(|name| untrusted_env(name, body, settings, &mut BTreeSet::new()))
+    {
+        return Some(format!(
+            "a step's `if:` reads {why}; the step could be skipped here and run there"
+        ));
+    }
+    if body.cond_inputs {
+        if let Some(path) = body.github.iter().find(|p| !github_trusted(p, settings)) {
+            return Some(format!(
+                "a step's `if:` reads an input, and the job passes on github.{path}, which is not the same locally as on GitHub"
+            ));
+        }
+    }
     body.github
         .iter()
         .find(|path| {
-            (path.as_str() == "*" || path.as_str() == "event" || path.starts_with("event."))
+            (path.as_str() == "*"
+                || path.as_str() == "event"
+                || path.starts_with("event.")
+                || matches!(path.as_str(), "head_ref" | "ref_name"))
                 && !event_provided(path, settings)
         })
         .map(|path| {
@@ -851,6 +966,34 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
                 )
             }
         })
+}
+
+/// Why `env.<name>` in a condition may differ from GitHub.
+fn untrusted_env(
+    name: &str,
+    body: &Refs,
+    settings: &Settings,
+    seen: &mut BTreeSet<String>,
+) -> Option<String> {
+    if !seen.insert(name.to_string()) {
+        return None;
+    }
+    if name == "*" {
+        return Some("the env context with a computed key".to_string());
+    }
+    if let Some((github, env)) = body.env_defs.get(name) {
+        if let Some(path) = github.iter().find(|path| !github_trusted(path, settings)) {
+            return Some(format!(
+                "env.{name}, which is github.{path} and not the same locally as on GitHub"
+            ));
+        }
+        return env
+            .iter()
+            .find_map(|inner| untrusted_env(inner, body, settings, seen));
+    }
+    // Not defined in the workflow: act's own, or set by an earlier step.
+    (name == "ACT" || name.starts_with("GITHUB_") || name.starts_with("RUNNER_"))
+        .then(|| format!("env.{name}, which act sets differently than GitHub"))
 }
 
 /// Why this text reads something whose local value may differ from
@@ -882,6 +1025,7 @@ fn upstream_untrusted(
     wf: &Workflow,
     id: &str,
     settings: &Settings,
+    read: &dyn Fn(&str) -> Option<String>,
     seen: &mut BTreeSet<String>,
 ) -> Option<String> {
     if !seen.insert(id.to_string()) {
@@ -890,15 +1034,19 @@ fn upstream_untrusted(
     let Some(job) = wf.jobs.iter().find(|job| job.id == id) else {
         return Some(format!("job `{id}` is not in the workflow file"));
     };
+    let job = &with_local_actions(job, read);
     if job.uses.is_some() {
         return Some(format!("job `{id}` calls another workflow"));
     }
     if let Some(why) = untrusted_refs(&job.refs, settings) {
         return Some(format!("job `{id}` {why}"));
     }
+    if let Some(why) = untrusted_context(&job.body, settings).or_else(|| untrusted_steps(job)) {
+        return Some(format!("job `{id}`: {why}"));
+    }
     job.needs
         .iter()
-        .find_map(|need| upstream_untrusted(wf, need, settings, seen))
+        .find_map(|need| upstream_untrusted(wf, need, settings, read, seen))
 }
 
 /// Why act evaluating this job's `if:` to false locally would not show
@@ -909,7 +1057,12 @@ fn upstream_untrusted(
 /// `needs.*`, every job it needs must itself read nothing untrusted, and
 /// so on through their own `needs`: an output computed from a value that
 /// differs on GitHub proves nothing here.
-fn if_untrusted(wf: &Workflow, job: &Job, settings: &Settings) -> Option<String> {
+fn if_untrusted(
+    wf: &Workflow,
+    job: &Job,
+    settings: &Settings,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     if let Some(why) = untrusted_refs(&job.if_refs, settings) {
         return Some(format!("its `if:` {why}"));
     }
@@ -921,7 +1074,7 @@ fn if_untrusted(wf: &Workflow, job: &Job, settings: &Settings) -> Option<String>
         if let Some(why) = job
             .needs
             .iter()
-            .find_map(|need| upstream_untrusted(wf, need, settings, &mut seen))
+            .find_map(|need| upstream_untrusted(wf, need, settings, read, &mut seen))
         {
             return Some(format!(
                 "its `if:` reads `needs`, and {why}; its outputs may differ on GitHub"
@@ -934,25 +1087,41 @@ fn if_untrusted(wf: &Workflow, job: &Job, settings: &Settings) -> Option<String>
 /// Two planned jobs that act prints with the same `job` and `jobID` (and
 /// runs in the same container name) cannot be told apart.
 fn mark_ambiguous(jobs: &mut [PlannedJob]) {
-    let leaves: Vec<(usize, String, String)> = jobs
+    // act names the container after workflow and job *name*.
+    let container = |leaf: &Leaf| -> Option<String> {
+        leaf.name_is_literal.then(|| {
+            format!("{}/{}", leaf.prefix, leaf.name)
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect()
+        })
+    };
+    let leaves: Vec<(usize, String, String, Option<String>)> = jobs
         .iter()
         .enumerate()
         .flat_map(|(index, job)| {
             job.leaves
                 .iter()
                 .chain(job.reusable.then_some(&job.own))
-                .map(move |leaf| (index, leaf.prefix.clone(), leaf.job_id.clone()))
+                .map(move |leaf| {
+                    (
+                        index,
+                        leaf.prefix.clone(),
+                        leaf.job_id.clone(),
+                        container(leaf),
+                    )
+                })
         })
         .collect();
     let overlaps =
         |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
     let mut clash: BTreeMap<usize, usize> = BTreeMap::new();
-    for (i, (owner_a, prefix_a, id_a)) in leaves.iter().enumerate() {
-        for (owner_b, prefix_b, id_b) in &leaves[i + 1..] {
-            if owner_a != owner_b
-                && id_a == id_b
-                && (overlaps(prefix_a, prefix_b) || overlaps(prefix_b, prefix_a))
-            {
+    for (i, (owner_a, prefix_a, id_a, container_a)) in leaves.iter().enumerate() {
+        for (owner_b, prefix_b, id_b, container_b) in &leaves[i + 1..] {
+            let same_lines =
+                id_a == id_b && (overlaps(prefix_a, prefix_b) || overlaps(prefix_b, prefix_a));
+            let same_container = container_a.is_some() && container_a == container_b;
+            if owner_a != owner_b && (same_lines || same_container) {
                 clash.entry(*owner_a).or_insert(*owner_b);
                 clash.entry(*owner_b).or_insert(*owner_a);
             }

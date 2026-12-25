@@ -87,6 +87,8 @@ pub const INFRA_DOCKER_UNAVAILABLE: &str = "infra-docker-unavailable";
 pub const INFRA_IMAGE_PULL_FAILED: &str = "infra-image-pull-failed";
 pub const INFRA_CONTAINER_CONFLICT: &str = "infra-container-conflict";
 pub const INFRA_SETUP_FAILED: &str = "infra-setup-failed";
+/// The jobs ended, then act could not remove its containers.
+pub const INFRA_CLEANUP_FAILED: &str = "infra-cleanup-failed";
 /// Another act run on this machine held the machine lock for too long.
 pub const INFRA_MACHINE_LOCK_TIMEOUT: &str = "infra-machine-lock-timeout";
 
@@ -140,6 +142,7 @@ pub const ALL: &[Category] = &[
     infra(INFRA_CONTAINER_CONFLICT),
     infra(INFRA_SETUP_FAILED),
     infra(INFRA_MACHINE_LOCK_TIMEOUT),
+    infra(INFRA_CLEANUP_FAILED),
 ];
 
 /// The category of `code`, `None` for a code the engine does not produce.
