@@ -318,13 +318,13 @@ fn every_number_matches_the_scripted_history() {
     );
 
     // Measured runs: 180 s, 120 s and 240 s of runner time: 180 s = 3 min
-    // on average. 5 runs avoided x 3 min = 15 min; x 0.008 = 0.12.
+    // on average. 5 runs avoided x 3 min = 15 min; x 0.006 = 0.09.
     let s = &r["savings"];
     assert_eq!(s["avg_run_source"], "measured");
     assert!(close(&s["avg_run_minutes"], 3.0));
     assert!(close(&s["minutes_saved"], 15.0));
-    assert!(close(&s["price_per_minute"], 0.008));
-    assert!(close(&s["cost_saved"], 0.12));
+    assert!(close(&s["price_per_minute"], 0.006));
+    assert!(close(&s["cost_saved"], 0.09));
 
     // Branch checks that ran: 60+30+30+20+10 + 40+40+5 = 235 s (the cached
     // 30 s are not spent twice). Batch final runs: 7 + 9 = 16 s.
@@ -399,12 +399,12 @@ fn since_counts_only_the_second_period() {
         r["github_runs"],
         json!({"would_have_started": 3, "started": 1, "batch_prs": 1, "regular_prs": 0, "avoided": 2})
     );
-    // The one run of the period took 240 s = 4 min; 2 x 4 = 8; x 0.008.
+    // The one run of the period took 240 s = 4 min; 2 x 4 = 8; x 0.006.
     let s = &r["savings"];
     assert_eq!(s["avg_run_source"], "measured");
     assert!(close(&s["avg_run_minutes"], 4.0));
     assert!(close(&s["minutes_saved"], 8.0));
-    assert!(close(&s["cost_saved"], 0.064));
+    assert!(close(&s["cost_saved"], 0.048));
     let l = &r["local"];
     assert!(close(&l["branch_check_seconds"], 85.0));
     assert!(close(&l["batch_check_seconds"], 9.0));
@@ -468,7 +468,7 @@ fn more_runs_started_than_branches_processed_is_a_negative_saving() {
         json!({"would_have_started": 0, "started": 1, "batch_prs": 1, "regular_prs": 0, "avoided": -1})
     );
     assert!(close(&r["savings"]["minutes_saved"], -4.0));
-    assert!(close(&r["savings"]["cost_saved"], -0.032));
+    assert!(close(&r["savings"]["cost_saved"], -0.024));
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn the_command_prints_the_same_numbers_as_text_and_json() {
         "  avoided                     5",
         "  minutes per run           3.0   measured on this repository's GitHub runs",
         "  runner minutes           15.0   avoided runs x minutes per run",
-        "  cost saved               0.12   at 0.008 per minute",
+        "  cost saved               0.09   at 0.006 per minute",
         "  compute time           4m 11s   branch checks 3m 55s, batch runs 16s, direct checks 0s",
         "  reds caught                 2   failed runs that never reached GitHub; 0 more failed only in combination",
         "  JOB          CHECKS  UNKNOWN    RATE  MOST COMMON REASON",
@@ -580,7 +580,7 @@ fn an_empty_history_is_all_zeros() {
     assert_eq!(
         empty["savings"],
         json!({"avg_run_minutes": 0.0, "avg_run_source": "none", "minutes_saved": 0.0,
-               "price_per_minute": 0.008, "cost_saved": 0.0})
+               "price_per_minute": 0.006, "cost_saved": 0.0})
     );
     assert_eq!(
         empty["local"],

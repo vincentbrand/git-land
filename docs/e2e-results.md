@@ -3,6 +3,59 @@
 What happened when the finished tool met real `act` and real Docker on the
 demo repo. Recorded on 2026-12-24.
 
+**Update 2026-12-25:** all defects below are fixed, the suite was run again
+and the tool was tried against real GitHub. See the next section; the rest
+of this file is the record of the first session, kept as it was except for
+the status column of the defects.
+
+## Update of 2026-12-25
+
+### Local suite, on the merged code
+
+Every section passed, with no expected failures, but in two invocations:
+
+- Full run: 216 expectations held in runs 1 to 4 and part of run 5. It then
+  stopped at the timing check in run 5: the report's branch check time was
+  375.3 s for 360.3 s of `act`, about 1.9 s of overhead per check where
+  1.5 s is allowed. The host was saturated and the GitHub test below ran
+  `act` at the same time.
+- `--only 5,6,7,8,9,r`, without that second test: 127 expectations held,
+  0 failures. The same check: 93.2 s for 84.3 s of `act`, 1.1 s each.
+
+### Real GitHub
+
+Repository `vincentbrand/git-land-demo`, `gh` 2.106.0, standard runners.
+
+| What | Result |
+|---|---|
+| Gate | a direct `git push` of an agent branch was refused, nothing sent |
+| Batch 1 (PR 1) | four branches, one PR, one `pull_request` run, green; merged by hand; the next step marked all four landed |
+| Runner, nobody touching it (PR 4) | a fix committed in a linked worktree was picked up and checked; `clash-b` was named by the bisect and held; the batch of two was sent, waited for and merged with `auto_merge = true` |
+| Conflict pair (PR 5) | `git land go`: `conflict-a` merged, `conflict-b` marked `conflict` with the files named; the batch of one was green on GitHub and merged automatically |
+| Unknown (PR 2) | sent as a regular PR with the label; the secret-dependent job passed on GitHub |
+| Report | 11 branches processed, 3 runs started, 8 avoided; the same 3 runs are in GitHub's list |
+
+Seen on the way:
+
+- **Pull requests started no runs at first.** GitHub refused jobs with
+  "recent account payments have failed or your spending limit needs to be
+  increased". After that, opening and reopening PRs still started nothing
+  until a new commit was pushed to a branch of that repository. Not
+  something git-land causes; it shows as "waiting for checks".
+- **`test-macos` never ran.** Twice GitHub gave up after 15 minutes: "The
+  job was not acquired by Runner of type hosted". PR 2 is therefore
+  `failed`, which is what GitHub says.
+- The default `report.price_per_minute` was GitHub's old Linux rate; it is
+  0.006 now.
+
+### Still not validated
+
+- A failed regular PR that turns green after a rerun, on real GitHub.
+- `retry`, `split` and drift on real GitHub (they pass with the stand-in).
+- The server-side lock (a ruleset or agents without credentials).
+- `git land run --install`.
+- A real project (plan 07, stages 1 to 4) and the before and after minutes.
+
 - `git-land` 0.1.0 (debug build of the working tree at 17:33, after the four
   fix rounds of that afternoon; source last changed 17:08), `act` 0.2.89,
   Docker 29.10.2 (Docker Desktop), macOS on Apple silicon, images
@@ -37,14 +90,16 @@ were seen are listed under "Real act against the findings note".
 
 ## Defects
 
+The descriptions below are from before the fixes.
+
 | # | Severity | Status | What |
 |---|---|---|---|
-| D1 | medium | open | `git land check`, `work` and `go` die on SIGINT/SIGTERM without stopping `act` |
+| D1 | medium | fixed | `git land check`, `work` and `go` die on SIGINT/SIGTERM without stopping `act` |
 | D2 | low | fixed | A check's duration included the wait for the machine lock; the report's local compute time was more than twice the real `act` time |
-| D3 | low | open | Jobs that are not applicable are called "unknown" in the PR body and in `git land status <branch>` |
-| D4 | low | open | `git land status` says a PR is "green, waiting for a merge" while the handoff step says "GitHub is still checking" |
-| D5 | medium | open (design) | A green branch whose merged result is unknown stays in the pool for good, without a word in `runner.log` |
-| D6 | low | open | `git land skips` lists a preflight-unknown job only while its newest recorded check was unknown |
+| D3 | low | fixed | Jobs that are not applicable are called "unknown" in the PR body and in `git land status <branch>` |
+| D4 | low | fixed | `git land status` says a PR is "green, waiting for a merge" while the handoff step says "GitHub is still checking" |
+| D5 | medium | fixed: such a branch goes out as a regular PR | A green branch whose merged result is unknown stays in the pool for good, without a word in `runner.log` |
+| D6 | low | fixed | `git land skips` lists a preflight-unknown job only while its newest recorded check was unknown |
 
 ### D1: check, work and go do not handle signals
 
