@@ -356,7 +356,9 @@ impl Config {
         let last = read_optional(&last_path)?;
         if let Some(text) = read_optional(&base_path)? {
             let config = Config::from_sources(Some((FILE_NAME, &text)), local)?;
-            if last.as_deref() != Some(text.as_str()) {
+            // An empty file is one an editor is just writing: not worth
+            // remembering, it says nothing.
+            if !text.trim().is_empty() && last.as_deref() != Some(text.as_str()) {
                 // The runner's threads load the settings side by side.
                 static SEQ: AtomicU64 = AtomicU64::new(0);
                 let tmp = state_dir.join(format!(
