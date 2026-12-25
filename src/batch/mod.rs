@@ -204,16 +204,16 @@ type Notice = Box<dyn Fn(&str) + Send + Sync>;
 
 static NOTICE: OnceLock<Notice> = OnceLock::new();
 
-/// Where the lines about an assembly in progress go; stderr until the
-/// background runner sets its log. The first call decides.
+/// Where the lines about an assembly in progress go besides stderr: the
+/// log of the background runner. The first call decides.
 pub fn set_notice(notice: impl Fn(&str) + Send + Sync + 'static) {
     let _ = NOTICE.set(Box::new(notice));
 }
 
 fn notice(text: &str) {
-    match NOTICE.get() {
-        Some(notice) => notice(text),
-        None => eprintln!("git-land: {text}"),
+    eprintln!("git-land: {text}");
+    if let Some(notice) = NOTICE.get() {
+        notice(text);
     }
 }
 

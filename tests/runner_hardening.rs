@@ -354,7 +354,11 @@ fn looks(rig: &Rig) -> usize {
 
 #[test]
 fn an_open_pr_is_not_asked_about_on_every_step() {
-    let rig = Rig::new(&Settings::default());
+    // Without auto_merge: with it the second batch waits for the first.
+    let rig = Rig::new(&Settings {
+        auto_merge: false,
+        ..Settings::default()
+    });
     rig.gh_script(json!({
         "rules": [{"head": "land/batch-*", "checks": [{"test": "PENDING"}]}]
     }));
