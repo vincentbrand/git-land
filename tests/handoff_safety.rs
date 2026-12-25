@@ -597,6 +597,80 @@ fn a_batch_pr_a_person_opened_survives_retry() {
     assert_eq!(land.pr(2)["state"], "MERGED");
 }
 
+/// Finding: the mark in our text is public. A person who copied it had
+/// their pull request pushed to and merged.
+#[test]
+fn a_persons_pr_with_the_text_of_ours_is_not_ours() {
+    let land = auto_merging();
+    answers(&land, json!({"test": "IN_PROGRESS"}));
+    land.branch("u", Some(UNKNOWN));
+    land.check("agent/u");
+    land.step();
+    let body = land.pr(1)["body"].as_str().unwrap().to_string();
+    assert!(body.contains("<!-- git-land:pr:"), "{body}");
+    land.gh.run(&["pr", "close", "1"]).assert_success();
+    land.step();
+    let closes = land.gh.count(&["pr", "close"]);
+    land.gh
+        .run(&[
+            "pr", "create", "--base", "develop", "--head", "agent/u", "--title", "mine", "--body",
+            &body,
+        ])
+        .assert_success();
+    let pushed = land.remote_sha("agent/u").unwrap();
+    land.repo.branch(
+        "agent/u",
+        &[("more.txt", "more\n"), (".act-scenario.json", UNKNOWN)],
+    );
+    land.check("agent/u");
+    answers(&land, json!({"test": "SUCCESS"}));
+    let mut said = String::new();
+    for _ in 0..3 {
+        said = assert_warns(&land.step(), "not by git land");
+    }
+    assert!(said.contains("so nothing was pushed"), "{said}");
+    assert_eq!(land.remote_sha("agent/u").unwrap(), pushed);
+    assert_eq!(land.pr(2)["state"], "OPEN");
+    assert_eq!(merges(&land), 0);
+    assert_eq!(land.gh.count(&["pr", "close"]), closes);
+}
+
+/// Finding: a batch that only a person can merge held back every green
+/// regular PR, for ever.
+#[test]
+fn a_regular_pr_does_not_wait_for_a_batch_that_waits_for_a_person() {
+    let land = auto_merging();
+    answers_with(
+        &land,
+        json!({"test": "SUCCESS"}),
+        json!({"fail": [{"command": "pr create", "stderr": "HTTP 502"}]}),
+    );
+    land.pooled(&["a"]);
+    land.land(&["go"]).assert_success();
+    answers(&land, json!({"test": "SUCCESS"}));
+    land.gh
+        .run(&[
+            "pr",
+            "create",
+            "--base",
+            "develop",
+            "--head",
+            "land/batch-1",
+            "--title",
+            "mine",
+            "--body",
+            "by hand",
+        ])
+        .assert_success();
+    land.branch("u", Some(UNKNOWN));
+    land.check("agent/u");
+    land.step();
+    land.step();
+    assert_eq!(land.entry("agent/u")["state"], "landed");
+    assert_eq!(land.pr(1)["state"], "OPEN", "the person's");
+    assert_eq!(land.batch(1)["state"], "handed-off");
+}
+
 #[test]
 fn a_pr_of_our_own_is_known_after_a_lost_answer_and_after_its_text_was_edited() {
     let land = auto_merging();
