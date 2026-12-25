@@ -235,7 +235,7 @@ impl Default for Learning {
 impl Default for Report {
     fn default() -> Self {
         Report {
-            price_per_minute: 0.008,
+            price_per_minute: 0.006,
             avg_run_minutes: 0.0,
         }
     }
@@ -304,7 +304,7 @@ drift_window_days = 30
 red_sample_rate = 0.0               # share of local reds sent to GitHub to catch false reds
 
 [report]
-price_per_minute = 0.008            # runner price used for the savings estimate
+price_per_minute = 0.006            # runner price used for the savings estimate
 avg_run_minutes = 0                 # 0 = measure from the repo's own GitHub runs
 "#;
 
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(c.learning.drift_limit, 2);
         assert_eq!(c.learning.drift_window_days, 30);
         assert_eq!(c.learning.red_sample_rate, 0.0);
-        assert_eq!(c.report.price_per_minute, 0.008);
+        assert_eq!(c.report.price_per_minute, 0.006);
         assert_eq!(c.report.avg_run_minutes, 0.0);
         c.validate().unwrap();
     }

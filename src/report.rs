@@ -53,7 +53,7 @@
 //!   "github_runs": { "would_have_started": 12, "started": 4, "batch_prs": 2,
 //!                    "regular_prs": 2, "avoided": 8 },
 //!   "savings": { "avg_run_minutes": 6.5, "avg_run_source": "measured",
-//!                "minutes_saved": 52.0, "price_per_minute": 0.008, "cost_saved": 0.416 },
+//!                "minutes_saved": 52.0, "price_per_minute": 0.006, "cost_saved": 0.312 },
 //!   "local": { "compute_seconds": 750.0, "branch_check_seconds": 600.0,
 //!              "batch_check_seconds": 140.0, "direct_check_seconds": 10.0, "direct_checks": 1,
 //!              "batch_runs": 3, "untimed_batch_runs": 0 },
