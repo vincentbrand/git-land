@@ -7,6 +7,7 @@
 //! triggers a value of `0` means "off".
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,10 @@ use crate::error::{Error, Result};
 pub const FILE_NAME: &str = ".git-land.toml";
 /// Name of the local override file in the state directory.
 pub const LOCAL_FILE_NAME: &str = "config.local.toml";
+
+/// In the state directory: the committed file as the background runner
+/// last saw it, see [`Config::load_remembered`].
+pub const LAST_FILE_NAME: &str = "runner-config.toml";
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -328,6 +333,53 @@ impl Config {
                 .as_deref()
                 .map(|text| (local_path.to_str().unwrap_or(LOCAL_FILE_NAME), text)),
         )
+    }
+
+    /// [`Config::load`] for a process that keeps running while people
+    /// switch branches under it. The committed file is part of the
+    /// checkout: with an old branch checked out it is not there, and that
+    /// must not quietly turn every setting into its default. So the text
+    /// is remembered in `<state_dir>/`[`LAST_FILE_NAME`] whenever it is
+    /// there and parses, and used when it is not; the second value then
+    /// says so.
+    pub fn load_remembered(
+        worktree_root: &Path,
+        state_dir: &Path,
+    ) -> Result<(Config, Option<String>)> {
+        let base_path = worktree_root.join(FILE_NAME);
+        let last_path = state_dir.join(LAST_FILE_NAME);
+        let local_path = state_dir.join(LOCAL_FILE_NAME);
+        let local = read_optional(&local_path)?;
+        let local = local
+            .as_deref()
+            .map(|text| (local_path.to_str().unwrap_or(LOCAL_FILE_NAME), text));
+        let last = read_optional(&last_path)?;
+        if let Some(text) = read_optional(&base_path)? {
+            let config = Config::from_sources(Some((FILE_NAME, &text)), local)?;
+            if last.as_deref() != Some(text.as_str()) {
+                // The runner's threads load the settings side by side.
+                static SEQ: AtomicU64 = AtomicU64::new(0);
+                let tmp = state_dir.join(format!(
+                    "{LAST_FILE_NAME}.{}-{}.tmp",
+                    std::process::id(),
+                    SEQ.fetch_add(1, Ordering::Relaxed)
+                ));
+                std::fs::write(&tmp, &text).map_err(|err| Error::path("write", &tmp, err))?;
+                std::fs::rename(&tmp, &last_path)
+                    .map_err(|err| Error::path("write", &last_path, err))?;
+            }
+            return Ok((config, None));
+        }
+        let Some(text) = last else {
+            return Ok((Config::from_sources(None, local)?, None));
+        };
+        let config = Config::from_sources(Some((LAST_FILE_NAME, &text)), local)?;
+        let note = format!(
+            "there is no {} (is a branch from before git-land checked out there?); the settings last read from it stay in use. To go back to the defaults delete {}",
+            base_path.display(),
+            last_path.display()
+        );
+        Ok((config, Some(note)))
     }
 
     /// Build the effective config from the text of the two files. Each

@@ -74,6 +74,8 @@ pub const ACT_LIMITATION: &str = "act-limitation";
 pub const UNTRUSTED_CONTEXT: &str = "untrusted-context";
 /// Listed in `act.not_local`.
 pub const NOT_LOCAL: &str = "not-local";
+/// The commit uses submodules, and the checkout does not have them.
+pub const SUBMODULES_MISSING: &str = "submodules-missing";
 /// On a green job: an earlier run of the same tree was red here. The
 /// result is real but is not kept (see `cache`).
 pub const FLAKY: &str = "flaky";
@@ -130,6 +132,7 @@ pub const ALL: &[Category] = &[
     det(ACT_LIMITATION),
     det(UNTRUSTED_CONTEXT),
     det(NOT_LOCAL),
+    det(SUBMODULES_MISSING),
     odd(FLAKY),
     odd(STEP_TIMEOUT),
     // infrastructure

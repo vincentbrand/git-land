@@ -659,7 +659,9 @@ fn scratch_fingerprints(ctx: &Context, file: &str) -> Vec<Option<String>> {
         .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
         .map(|entry| {
             fingerprint(
-                &Git::new(entry.path()),
+                // Bound to the checkout: one that is half made must not
+                // answer with the user's own HEAD.
+                &ctx.git_in(&entry.path()),
                 "HEAD",
                 &ctx.config.act.workflows,
                 file,

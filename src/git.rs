@@ -6,12 +6,34 @@
 //! redirect git to another repository (`GIT_DIR`, `GIT_WORK_TREE`, ...) are
 //! removed for every call, because the tool is also started from hooks,
 //! where git sets them, and then runs git in other worktrees.
+//!
+//! # Scratch checkouts
+//!
+//! Scratch checkouts live inside the user's git directory
+//! (`<common dir>/land/worktrees/`). git looks for a repository upwards, so
+//! a command started in a scratch checkout whose `.git` is gone or half
+//! gone would find **the user's repository** and work on that. A runner
+//! made with [`Git::scratch`] cannot: it names the repository (`GIT_DIR`,
+//! `GIT_WORK_TREE`), so git searches for nothing and fails when it is not
+//! there, and it sets `GIT_CEILING_DIRECTORIES` for the processes git
+//! starts itself without the first two (in a submodule, for example).
+//! [`crate::Context::git_in`] uses it for every directory below the
+//! scratch directory.
+//!
+//! Such commands also pass the [`gate`], which a process that is about to
+//! delete its scratch checkouts closes first.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::error::one_line;
+
+/// Seconds a git command that talks to a remote may take.
+pub const ENV_NETWORK_TIMEOUT: &str = "GIT_LAND_NETWORK_TIMEOUT_SECONDS";
+const DEFAULT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Variables that bind a git process to a repository other than the one
 /// found from its working directory.
@@ -46,6 +68,11 @@ pub enum GitError {
         code: Option<i32>,
         stderr: String,
     },
+
+    /// A command that talks to a remote did not end in time and was
+    /// stopped.
+    #[error("`git {command}` did not finish within {seconds}s and was stopped")]
+    TimedOut { command: String, seconds: u64 },
 
     #[error("branch `{0}` does not exist")]
     BranchNotFound(String),
@@ -114,6 +141,76 @@ pub struct WorktreeInfo {
 pub struct Git {
     cwd: PathBuf,
     env: Vec<(OsString, OsString)>,
+    /// Works in a scratch checkout: every command passes the [`gate`].
+    scratch: bool,
+}
+
+/// Lets commands into scratch checkouts, until the process is about to
+/// delete them.
+///
+/// The background runner removes its scratch checkouts when it is stopped,
+/// while its threads may be in the middle of creating or merging in one.
+/// It closes the gate first: a thread that wants to work in a scratch
+/// checkout from then on, or comes back from such a command, never goes
+/// on (the process is about to exit under it), and [`gate::drained`] says
+/// when nobody is inside any more.
+pub mod gate {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    static CLOSED: AtomicBool = AtomicBool::new(false);
+    static INSIDE: AtomicUsize = AtomicUsize::new(0);
+
+    /// Held while something works in a scratch checkout.
+    #[derive(Debug)]
+    pub struct Pass(());
+
+    impl Drop for Pass {
+        fn drop(&mut self) {
+            INSIDE.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Go in. Never returns once the gate is closed.
+    pub fn enter() -> Pass {
+        INSIDE.fetch_add(1, Ordering::SeqCst);
+        let pass = Pass(());
+        if is_closed() {
+            drop(pass);
+            hold_if_closed();
+            unreachable!("a closed gate stays closed");
+        }
+        pass
+    }
+
+    pub fn is_closed() -> bool {
+        CLOSED.load(Ordering::SeqCst)
+    }
+
+    /// Never returns once the gate is closed.
+    pub fn hold_if_closed() {
+        while is_closed() {
+            std::thread::park();
+        }
+    }
+
+    /// Let nobody in any more. For good: only for a process that ends.
+    pub fn close() {
+        CLOSED.store(true, Ordering::SeqCst);
+    }
+
+    /// Wait until everybody is out; false when that takes longer than
+    /// `wait`.
+    pub fn drained(wait: Duration) -> bool {
+        let begun = Instant::now();
+        while INSIDE.load(Ordering::SeqCst) > 0 {
+            if begun.elapsed() >= wait {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
 }
 
 impl Git {
@@ -122,21 +219,45 @@ impl Git {
         Git {
             cwd: cwd.into(),
             env: Vec::new(),
+            scratch: false,
         }
+    }
+
+    /// A git runner for the scratch checkout at `root` that can never
+    /// reach another repository; see the module documentation.
+    pub fn scratch(root: &Path) -> Self {
+        let mut git = Git::new(root)
+            .env("GIT_DIR", root.join(".git"))
+            .env("GIT_WORK_TREE", root)
+            // Never the user's default (reftable): what reads the checkout
+            // inside a job knows only this format.
+            .env("GIT_DEFAULT_REF_FORMAT", "files");
+        if let Some(parent) = root.parent() {
+            git = git.env("GIT_CEILING_DIRECTORIES", parent);
+        }
+        // The Git LFS objects that are on this machine, whoever fetched
+        // them. In the environment and not in the checkout's config: that
+        // goes into the job's container, where the path means nothing.
+        if let Some(lfs) = root.ancestors().nth(3).map(|common| common.join("lfs")) {
+            if lfs.is_dir() {
+                let count = std::env::var("GIT_CONFIG_COUNT")
+                    .ok()
+                    .and_then(|text| text.parse::<u32>().ok())
+                    .unwrap_or(0);
+                git = git
+                    .env("GIT_CONFIG_COUNT", (count + 1).to_string())
+                    .env(format!("GIT_CONFIG_KEY_{count}"), "lfs.storage")
+                    .env(format!("GIT_CONFIG_VALUE_{count}"), lfs);
+            }
+        }
+        git.scratch = true;
+        git
     }
 
     /// Add an environment variable for every command of this runner.
     pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((key.into(), value.into()));
         self
-    }
-
-    /// The same runner (same extra environment) in another directory.
-    pub fn at(&self, cwd: impl Into<PathBuf>) -> Self {
-        Git {
-            cwd: cwd.into(),
-            env: self.env.clone(),
-        }
     }
 
     pub fn cwd(&self) -> &Path {
@@ -166,27 +287,101 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let output = self
-            .command()
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|source| {
-                // A missing cwd also reports NotFound, so tell them apart.
-                if source.kind() == std::io::ErrorKind::NotFound && self.cwd.is_dir() {
-                    GitError::NotFound
-                } else {
-                    GitError::Spawn {
-                        cwd: self.cwd.clone(),
-                        source,
-                    }
-                }
-            })?;
+        let pass = self.scratch.then(gate::enter);
+        let output = self.command().args(args).stdin(Stdio::null()).output();
+        drop(pass);
+        if self.scratch {
+            // Whatever this command said about a checkout that is being
+            // deleted must not be acted on.
+            gate::hold_if_closed();
+        }
+        let output = output.map_err(|source| self.spawn_error(source))?;
         Ok(GitOutput {
             code: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
+    }
+
+    fn spawn_error(&self, source: std::io::Error) -> GitError {
+        // A missing cwd also reports NotFound, so tell them apart.
+        if source.kind() == std::io::ErrorKind::NotFound && self.cwd.is_dir() {
+            GitError::NotFound
+        } else {
+            GitError::Spawn {
+                cwd: self.cwd.clone(),
+                source,
+            }
+        }
+    }
+
+    /// [`Git::run_unchecked`] for a command that talks to a remote
+    /// (`fetch`, `push`, `ls-remote`): after
+    /// [`ENV_NETWORK_TIMEOUT`] seconds (default 300) git and everything it
+    /// started (`ssh`, a credential helper) is stopped and the answer is
+    /// [`GitError::TimedOut`]. A connection that died while the laptop
+    /// slept would otherwise be waited for without end.
+    pub fn run_network_unchecked<I, S>(&self, args: I) -> Result<GitOutput, GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let limit = std::env::var(ENV_NETWORK_TIMEOUT)
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .filter(|seconds| *seconds > 0)
+            .map_or(DEFAULT_NETWORK_TIMEOUT, Duration::from_secs);
+        let args: Vec<OsString> = args
+            .into_iter()
+            .map(|arg| arg.as_ref().to_os_string())
+            .collect();
+        let mut child = self
+            .command()
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|source| self.spawn_error(source))?;
+        let stdout = Drain::start(child.stdout.take());
+        let stderr = Drain::start(child.stderr.take());
+        let begun = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if begun.elapsed() < limit => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => {
+                    stop_tree(child.id());
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(GitError::TimedOut {
+                        command: display_args(&args),
+                        seconds: limit.as_secs(),
+                    });
+                }
+                Err(source) => return Err(self.spawn_error(source)),
+            }
+        };
+        Ok(GitOutput {
+            code: status.code(),
+            stdout: stdout.text(),
+            stderr: stderr.text(),
+        })
+    }
+
+    /// [`Git::run`] with the time limit of [`Git::run_network_unchecked`].
+    pub fn run_network<I, S>(&self, args: I) -> Result<String, GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args: Vec<OsString> = args
+            .into_iter()
+            .map(|arg| arg.as_ref().to_os_string())
+            .collect();
+        checked(&args, self.run_network_unchecked(&args)?)
     }
 
     /// Run git; a non-zero exit is an error. Returns stdout without the
@@ -200,20 +395,7 @@ impl Git {
             .into_iter()
             .map(|arg| arg.as_ref().to_os_string())
             .collect();
-        let output = self.run_unchecked(&args)?;
-        if output.success() {
-            let mut stdout = output.stdout;
-            while stdout.ends_with('\n') || stdout.ends_with('\r') {
-                stdout.pop();
-            }
-            Ok(stdout)
-        } else {
-            Err(GitError::Failed {
-                command: display_args(&args),
-                code: output.code,
-                stderr: output.stderr,
-            })
-        }
+        checked(&args, self.run_unchecked(&args)?)
     }
 
     /// `git --version`, e.g. `git version 2.50.1`.
@@ -243,6 +425,19 @@ impl Git {
     /// The tree id of a commit.
     pub fn tree_of(&self, commit: &str) -> Result<String, GitError> {
         self.rev_parse(&format!("{commit}^{{tree}}"))
+    }
+
+    /// The same runner (same environment and binding) in another directory.
+    pub fn at(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = cwd.into();
+        self
+    }
+
+    /// Bring the Git LFS objects of `commit` from `remote` into this
+    /// repository's own store. False when that did not work.
+    pub fn fetch_lfs(&self, remote: &str, commit: &str) -> bool {
+        self.run_network_unchecked(["lfs", "fetch", remote, commit])
+            .is_ok_and(|output| output.success())
     }
 
     /// The branch checked out in this runner's directory, `None` when HEAD
@@ -331,6 +526,106 @@ impl Git {
     pub fn worktree_list(&self) -> Result<Vec<WorktreeInfo>, GitError> {
         let stdout = self.run(["worktree", "list", "--porcelain", "-z"])?;
         Ok(parse_worktree_list(&stdout))
+    }
+}
+
+/// Stdout without the trailing newline, or the failure as an error.
+fn checked(args: &[OsString], output: GitOutput) -> Result<String, GitError> {
+    if output.success() {
+        let mut stdout = output.stdout;
+        while stdout.ends_with('\n') || stdout.ends_with('\r') {
+            stdout.pop();
+        }
+        Ok(stdout)
+    } else {
+        Err(GitError::Failed {
+            command: display_args(args),
+            code: output.code,
+            stderr: output.stderr,
+        })
+    }
+}
+
+/// Reads a pipe on a thread of its own.
+struct Drain {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drain {
+    fn start(pipe: Option<impl std::io::Read + Send + 'static>) -> Drain {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let reader = pipe.map(|mut pipe| {
+            let bytes = Arc::clone(&bytes);
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while let Ok(count) = pipe.read(&mut chunk) {
+                    if count == 0 {
+                        break;
+                    }
+                    bytes
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .extend_from_slice(&chunk[..count]);
+                }
+            })
+        });
+        Drain { bytes, reader }
+    }
+
+    /// What was read. git has ended; something it left running may still
+    /// hold the pipe open, so the end of it is not waited for long.
+    fn text(self) -> String {
+        let begun = Instant::now();
+        while let Some(reader) = &self.reader {
+            if reader.is_finished() || begun.elapsed() > Duration::from_secs(2) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let bytes = self
+            .bytes
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+/// Stop the process `root` and everything it started: SIGTERM, then
+/// SIGKILL for what is left a second later. (Not by process group: the
+/// background runner takes a child with a group of its own for an `act`.)
+fn stop_tree(root: u32) {
+    let run = |program: &str, args: &[String]| {
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let table: Vec<(u32, u32)> = run("ps", &["-axo".to_string(), "pid=,ppid=".to_string()])
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut tree = vec![root];
+    let mut at = 0;
+    while at < tree.len() {
+        for (pid, parent) in &table {
+            if *parent == tree[at] && !tree.contains(pid) {
+                tree.push(*pid);
+            }
+        }
+        at += 1;
+    }
+    for (signal, pause) in [("-TERM", 1000), ("-KILL", 0)] {
+        let mut args = vec![signal.to_string()];
+        args.extend(tree.iter().map(u32::to_string));
+        run("/bin/kill", &args);
+        std::thread::sleep(Duration::from_millis(pause));
     }
 }
 

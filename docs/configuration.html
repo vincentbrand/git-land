@@ -175,7 +175,7 @@ docker pull --platform linux/amd64 catthehacker/ubuntu:act-24.04</code></pre>
 <thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
 <tbody>
 <tr><td><code>branches</code></td><td><code>["agent/*"]</code></td><td>Patterns of local branches to pick up without anyone typing <code>add</code>.</td></tr>
-<tr><td><code>settle_seconds</code></td><td><code>30</code></td><td>A branch must be unchanged this long before pickup, so half-finished work is not tested while an agent is still committing.</td></tr>
+<tr><td><code>settle_seconds</code></td><td><code>30</code></td><td>A branch must be unchanged this long before the runner checks it, the first time and after every later commit, so half-finished work is not tested while an agent is still committing.</td></tr>
 <tr><td><code>poll_seconds</code></td><td><code>10</code></td><td>How often to look.</td></tr>
 </tbody></table></div>
 

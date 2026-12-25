@@ -20,7 +20,7 @@ use crate::worker::{self, Limits, Outcome};
 pub fn run(ctx: &Context, args: &WorkArgs) -> Result<ExitCode> {
     let limits = Limits {
         max_checks: if args.once { Some(1) } else { args.max },
-        concurrency: None,
+        ..Limits::default()
     };
     let summary = worker::run_pending(ctx, &limits)?;
 
@@ -51,8 +51,21 @@ pub fn run(ctx: &Context, args: &WorkArgs) -> Result<ExitCode> {
     for warning in summary.recovery.warnings.iter().chain(&summary.warnings) {
         eprintln!("git-land: warning: {warning}");
     }
+    if let Some(outage) = &summary.docker_down {
+        eprintln!(
+            "git-land: Docker is not running, so nothing can be checked; the branches stay queued ({})",
+            outage.why
+        );
+    }
     if summary.checks.is_empty() {
-        println!("nothing queued");
+        println!(
+            "{}",
+            if summary.docker_down.is_some() {
+                "nothing checked"
+            } else {
+                "nothing queued"
+            }
+        );
     } else {
         println!(
             "checked {}: {} green, {} red, {} unknown, {} discarded",

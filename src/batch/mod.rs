@@ -67,7 +67,7 @@
 //!
 //! 1. Fetch the target branch (only its remote-tracking ref moves; no
 //!    `FETCH_HEAD`). Without a remote of that name, or when the fetch
-//!    fails, what is known locally is used and the batch says so in
+//!    fails or takes longer than [`crate::git::ENV_NETWORK_TIMEOUT`], what is known locally is used and the batch says so in
 //!    [`Batch::warnings`].
 //! 2. Under the state lock: sweep for moved branches
 //!    ([`crate::queue::Queue::requeue_stale`]) and read the pool.
@@ -79,7 +79,11 @@
 //!    from the clock), so the same combination always gives the same
 //!    commits.
 //!    - A merge that conflicts is aborted and the branch is dropped
-//!      (`conflict`, held and reported like red).
+//!      (`conflict`, held and reported like red), when what it conflicts
+//!      with is the target or lands with this batch. A branch that
+//!      conflicted after a culprit was merged is tried again without the
+//!      culprit; when no batch comes out of the assembly it stays in the
+//!      pool.
 //!    - A commit already contained in the target has nothing to merge: the
 //!      entry is marked `landed` (through this batch, the queue has no
 //!      direct step) and is not a member.
@@ -93,8 +97,8 @@
 //! | red | bisect |
 //! | unknown | run again without any cache; still unknown: no integration branch, batch `failed-local`, pool unchanged |
 //!
-//! Facts found on the way are stored however the assembly ends: conflicts,
-//! culprits and branches already in the target. Only becoming `batched`
+//! Facts found on the way are stored however the assembly ends: conflicts
+//! with the target, culprits and branches already in the target. Only becoming `batched`
 //! depends on a ready batch.
 //!
 //! If a member moved or left the pool while the batch was assembled, the
@@ -167,12 +171,14 @@ mod assemble;
 mod store;
 mod triggers;
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::context::Context;
+use crate::docker;
 use crate::engine::{self, JobResult, Verdict};
 use crate::error::Result;
 use crate::queue::Queue;
@@ -193,6 +199,29 @@ pub use triggers::{
 /// How many batches one [`on_pool_changed`] call closes in a row when the
 /// pool that is left still fires a trigger.
 const MAX_BATCHES_PER_CALL: usize = 5;
+
+type Notice = Box<dyn Fn(&str) + Send + Sync>;
+
+static NOTICE: OnceLock<Notice> = OnceLock::new();
+
+/// Where the lines about an assembly in progress go; stderr until the
+/// background runner sets its log. The first call decides.
+pub fn set_notice(notice: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = NOTICE.set(Box::new(notice));
+}
+
+fn notice(text: &str) {
+    match NOTICE.get() {
+        Some(notice) => notice(text),
+        None => eprintln!("git-land: {text}"),
+    }
+}
+
+/// Docker is back: a pool whose last assembly failed for lack of it is
+/// tried again without waiting.
+pub(crate) fn docker_is_back(queue: &Queue) -> Result<()> {
+    assemble::forget_failure(queue)
+}
 
 /// Called whenever the batch pool may have changed: after `git land add`,
 /// after every check whose verdict was stored, and by the background
@@ -236,26 +265,36 @@ pub fn on_pool_changed_with(ctx: &Context, checker: Checker<'_>) -> Result<Vec<A
         let Some(fired) = progress.fired else {
             break;
         };
-        if assemble::backing_off(ctx, &queue, &progress.pool)? {
+        if assemble::backing_off(ctx, &queue, &progress.pool)?
+            || docker::still_down(queue.conn())?.is_some()
+        {
             break;
         }
-        eprintln!(
-            "git-land: trigger reached ({fired}): assembling a batch from {} pooled {}",
+        notice(&format!(
+            "trigger reached ({fired}): assembling a batch from {} pooled {}",
             progress.pool.len(),
             if progress.pool.len() == 1 {
                 "branch"
             } else {
                 "branches"
             }
-        );
+        ));
         let request = Request {
             trigger: fired,
             dry_run: false,
         };
         let assembly = assemble::assemble_locked(ctx, &request, checker, &lock)?;
         drop(lock);
-        eprintln!("git-land: {}", summary_line(&assembly));
+        notice(&summary_line(&assembly));
         let ready = assembly.is_ready();
+        let jobs = assembly
+            .batch
+            .as_ref()
+            .and_then(|batch| batch.result.as_ref())
+            .map(|result| &result.jobs[..]);
+        if !ready && jobs.is_some_and(docker::was_missing) {
+            docker::note_missing(queue.conn(), ctx.clock.now())?;
+        }
         done.push(assembly);
         // Only a batch that took branches out of the pool can leave a
         // pool that is worth another look.

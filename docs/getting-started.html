@@ -252,7 +252,7 @@ git land run --install    <span class="c"># or: as a service that survives logou
     └── <span class="new">land/</span>                 <span class="d">all tool state. Never committed, shared by every worktree.</span>
         ├── state.db          <span class="d">the queue, results and handoff records (SQLite)</span>
         ├── config.local.toml <span class="d">optional. Settings for this machine only.</span>
-        ├── logs/             <span class="d">full act output, one file per check; runner.log</span>
+        ├── logs/             <span class="d">full act output, one file per check, for 14 days; runner.log</span>
         ├── worktrees/        <span class="d">private copies used during a check, removed afterwards</span>
         ├── workers/          <span class="d">“I am alive” markers of running workers</span>
         ├── events/, act/     <span class="d">files and caches handed to act</span>

@@ -55,7 +55,7 @@ pub use github::{
     MergeOutcome, NewPr, PrFilter, PrState, PullRequest, PushOutcome, Rollup,
 };
 pub use orchestrate::{
-    has_open_work, open_work, retry, split, step, step_with, undecided_batch, OpenWork,
+    has_open_work, open_work, retry, split, step, step_paced, step_with, undecided_batch, OpenWork,
     RetryReport, SplitReport, StepReport, Undecided,
 };
 pub use records::{

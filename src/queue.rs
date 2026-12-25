@@ -55,9 +55,10 @@ use crate::state::db::Migration;
 
 /// Tables owned by this module. Registered in
 /// [`crate::state::db::REGISTRY`]; append `(id, sql)` pairs here.
-pub const MIGRATIONS: &[Migration] = &[(
-    "queue-001-entries",
-    "CREATE TABLE queue_entries (
+pub const MIGRATIONS: &[Migration] = &[
+    (
+        "queue-001-entries",
+        "CREATE TABLE queue_entries (
          id               INTEGER PRIMARY KEY AUTOINCREMENT,
          branch           TEXT    NOT NULL UNIQUE,
          commit_sha       TEXT    NOT NULL,
@@ -97,7 +98,14 @@ pub const MIGRATIONS: &[Migration] = &[(
          finished_at INTEGER NOT NULL
      );
      CREATE INDEX queue_checks_finished ON queue_checks (finished_at);",
-)];
+    ),
+    (
+        // When the sweep last moved a queued entry to another commit, unix
+        // seconds; NULL when nobody has to wait for the branch to be quiet.
+        "queue-002-moved-at",
+        "ALTER TABLE queue_entries ADD COLUMN moved_at INTEGER;",
+    ),
+];
 
 /// How often one commit of a branch is tried before the queue gives up and
 /// stores `unknown`: counts checks that ended without a verdict (the
@@ -684,6 +692,11 @@ impl Queue {
                 let entry = self.expect(self.conn.last_insert_rowid())?;
                 return Ok(AddOutcome::Added(entry));
             };
+            // Asked for by hand: no wait for the branch to be quiet.
+            self.conn.execute(
+                "UPDATE queue_entries SET moved_at = NULL WHERE id = ?1",
+                [existing.id],
+            )?;
             if existing.commit == commit {
                 return Ok(AddOutcome::Unchanged(existing));
             }
@@ -746,20 +759,32 @@ impl Queue {
     /// or [`Queue::release`]. A claim whose worker dies is found by
     /// [`Queue::recover_dead`].
     pub fn next_queued(&self, worker: &WorkerId) -> Result<Option<Claim>> {
+        self.next_settled(worker, 0)
+    }
+
+    /// [`Queue::next_queued`], leaving out entries whose branch the sweep
+    /// found at a new commit less than `settle_seconds` ago: whoever works
+    /// on it is probably not done, and a check of every commit in between
+    /// would be thrown away. An explicit [`Queue::add`] does not wait.
+    pub fn next_settled(&self, worker: &WorkerId, settle_seconds: u64) -> Result<Option<Claim>> {
+        let settle = i64::try_from(settle_seconds).unwrap_or(i64::MAX);
         self.atomic(|| {
+            let now = self.now();
             let id: Option<i64> = self
                 .conn
                 .query_row(
+                    // A time in the future is a clock that was set back:
+                    // no reason to wait.
                     "SELECT id FROM queue_entries WHERE state = 'queued'
+                       AND (moved_at IS NULL OR moved_at > ?1 OR ?1 - moved_at >= ?2)
                      ORDER BY queued_at, id LIMIT 1",
-                    [],
+                    [now, settle],
                     |row| row.get(0),
                 )
                 .optional()?;
             let Some(id) = id else {
                 return Ok(None);
             };
-            let now = self.now();
             let entry = self
                 .transition(Guard::Id(id), State::Checking, |entry| {
                     entry.attempts += 1;
@@ -973,6 +998,10 @@ impl Queue {
                             })?
                             .require()?;
                         }
+                        self.conn.execute(
+                            "UPDATE queue_entries SET moved_at = ?2 WHERE id = ?1",
+                            params![entry.id, self.now()],
+                        )?;
                         events.push(StaleEvent::Requeued {
                             branch: entry.branch,
                             previous_state: entry.state,

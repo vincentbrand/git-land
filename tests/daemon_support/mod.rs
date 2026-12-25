@@ -183,6 +183,8 @@ impl Rig {
             ("GIT_LAND_NOW".to_string(), self.time().to_string()),
             ("GIT_LAND_SERVICE_DIR".to_string(), path(&self.service_dir)),
             ("GIT_LAND_SERVICE_NO_LOAD".to_string(), "1".to_string()),
+            // Look at open PRs on every step, not once a minute.
+            ("GIT_LAND_FOLLOW_SECONDS".to_string(), "0".to_string()),
             (
                 "GIT_LAND_ACT_KILL_GRACE_SECONDS".to_string(),
                 "5".to_string(),

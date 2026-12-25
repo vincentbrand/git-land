@@ -31,14 +31,15 @@ use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::context::Context;
+use crate::docker::{self, Outage};
 use crate::engine::{self, CheckOptions, CheckResult, Verdict};
 use crate::error::{Error, Result};
-use crate::queue::{Claim, Queue, Release, State, Transition};
+use crate::queue::{Claim, Entry, Queue, Release, State, Transition};
 use crate::worktree::{self, Owner, Scratch};
 
 /// Bounds for one [`run_pending`] call. `Limits::default()` means: until
@@ -49,6 +50,10 @@ pub struct Limits {
     pub max_checks: Option<usize>,
     /// Checks in parallel; default `act.concurrency`.
     pub concurrency: Option<usize>,
+    /// Leave a queued branch alone until it has been quiet for this many
+    /// seconds (see [`Queue::next_settled`]). The background runner sets
+    /// it; `git land work` checks what is there.
+    pub settle_seconds: u64,
 }
 
 /// How one claimed entry ended.
@@ -84,6 +89,9 @@ pub struct Summary {
     /// Things that went wrong without stopping the worker (a scratch
     /// worktree that could not be removed, a failed trigger evaluation).
     pub warnings: Vec<String>,
+    /// Docker is not there: nothing (more) was checked, everything stays
+    /// queued.
+    pub docker_down: Option<Outage>,
 }
 
 impl Summary {
@@ -350,6 +358,31 @@ pub fn run_pending(ctx: &Context, limits: &Limits) -> Result<Summary> {
 pub fn run_pending_with(ctx: &Context, limits: &Limits, checker: Checker<'_>) -> Result<Summary> {
     let owner = Owner::for_process(ctx)?;
     let recovery = recover(ctx)?;
+    let mut warnings = Vec::new();
+    let docker_down = {
+        let queue = Queue::open(ctx)?;
+        // Housekeeping is never worth failing for.
+        if let Err(err) = crate::state::logs::prune_daily(ctx, queue.conn()) {
+            warnings.push(format!("deleting old logs failed: {err}"));
+        }
+        let was_down = docker::outage(queue.conn())?.is_some();
+        let down = docker::still_down(queue.conn())?;
+        if down.is_none() {
+            if was_down {
+                crate::batch::docker_is_back(&queue)?;
+            }
+            release_docker_holds(ctx, &queue, was_down)?;
+        }
+        down
+    };
+    if let Some(outage) = docker_down {
+        return Ok(Summary {
+            recovery,
+            warnings,
+            docker_down: Some(outage),
+            ..Summary::default()
+        });
+    }
 
     let concurrency = limits
         .concurrency
@@ -366,8 +399,11 @@ pub fn run_pending_with(ctx: &Context, limits: &Limits, checker: Checker<'_>) ->
         budget: AtomicUsize::new(limits.max_checks.unwrap_or(usize::MAX)),
         summary: Mutex::new(Summary {
             recovery,
+            warnings,
             ..Summary::default()
         }),
+        settle_seconds: limits.settle_seconds,
+        stop: AtomicBool::new(false),
         pool_changed: Mutex::new(()),
     };
 
@@ -394,6 +430,38 @@ pub fn run_pending_with(ctx: &Context, limits: &Limits, checker: Checker<'_>) ->
     }
 }
 
+/// How long after its check a branch that is held because Docker was not
+/// there is tried again.
+const DOCKER_HOLD_SECONDS: i64 = 10 * 60;
+
+/// Queue the branches again that are held because Docker was not there,
+/// once it is: all of them right after an outage (`now`), otherwise those
+/// whose check is [`DOCKER_HOLD_SECONDS`] ago.
+fn release_docker_holds(ctx: &Context, queue: &Queue, now: bool) -> Result<()> {
+    let held = |entry: &Entry| {
+        entry.state == State::Unknown
+            && entry.held
+            && docker::was_missing(&entry.jobs)
+            && (now || ctx.clock.now() - entry.state_changed_at >= DOCKER_HOLD_SECONDS)
+    };
+    if !queue.list(Some(State::Unknown))?.iter().any(held)
+        || matches!(docker::probe(), docker::Daemon::Down(_))
+    {
+        return Ok(());
+    }
+    let _lock = ctx.lock()?;
+    queue.atomic(|| {
+        for entry in queue.list(Some(State::Unknown))? {
+            if held(&entry) {
+                // The documented way to check a commit again.
+                queue.remove(&entry.branch)?;
+                queue.add(&entry.branch, &entry.commit)?;
+            }
+        }
+        Ok(())
+    })
+}
+
 struct Shared<'a> {
     ctx: &'a Context,
     owner: &'a Arc<Owner>,
@@ -403,6 +471,9 @@ struct Shared<'a> {
     summary: Mutex<Summary>,
     /// Serialises the calls of `batch::on_pool_changed`.
     pool_changed: Mutex<()>,
+    settle_seconds: u64,
+    /// Docker is gone: no thread claims anything any more.
+    stop: AtomicBool,
 }
 
 impl Shared<'_> {
@@ -434,7 +505,10 @@ impl Shared<'_> {
         let worker = self.owner.worker_id();
         loop {
             // A signal stopped a check of this process: start no other.
-            if engine::interrupted().is_some() || !self.reserve() {
+            if engine::interrupted().is_some()
+                || self.stop.load(Ordering::SeqCst)
+                || !self.reserve()
+            {
                 return Ok(());
             }
             let claimed = {
@@ -442,8 +516,8 @@ impl Shared<'_> {
                 // Claim time is one of the moments a moved branch is
                 // noticed: never start a check of a commit that is
                 // already stale.
-                queue.requeue_stale(&self.ctx.git())?;
-                let claim = queue.next_queued(&worker)?;
+                queue.requeue_stale(&self.ctx.shared_git())?;
+                let claim = queue.next_settled(&worker, self.settle_seconds)?;
                 claim.map(|claim| (Flight::start(self.ctx, &claim), claim))
             };
             let Some((flight, claim)) = claimed else {
@@ -464,6 +538,21 @@ impl Shared<'_> {
                 );
                 drop(flight);
                 return Ok(());
+            }
+            if checked
+                .as_ref()
+                .is_ok_and(|result| docker::was_missing(&result.jobs))
+            {
+                let outage = docker::note_missing(queue.conn(), self.ctx.clock.now())?;
+                if let Some(outage) = outage {
+                    // Says nothing about the commit: back to `queued`, the
+                    // attempt not counted, and nothing else is started.
+                    self.stop.store(true, Ordering::SeqCst);
+                    let _lock = self.ctx.lock();
+                    let _ = queue.release(&claim, Release::Moved(&claim.commit), &outage.why)?;
+                    self.summary().docker_down = Some(outage);
+                    return Ok(());
+                }
             }
             let result = checked.as_ref().ok().cloned();
             let finished = self.finish(&queue, &claim, checked);
@@ -556,7 +645,7 @@ impl Shared<'_> {
         }
         // If the branch moved (or vanished) during the check, this takes
         // the entry out of `checking` and the claim dies with it.
-        queue.requeue_stale(&self.ctx.git())?;
+        queue.requeue_stale(&self.ctx.shared_git())?;
         let (transition, outcome) = match checked {
             Ok(result) => (
                 queue.record_verdict(claim, &result)?,

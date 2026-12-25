@@ -485,7 +485,10 @@ fn status_of_an_untouched_repository_is_empty_and_creates_nothing() {
     let repo = TestRepo::new();
     let run = repo.land(&["status"]);
     run.assert_success();
-    assert_eq!(run.stdout, "the queue is empty\n");
+    assert_eq!(
+        run.stdout,
+        "the queue is empty\nrunner:    not running (`git land run` starts one)\n"
+    );
 
     let status = status_json(&repo, NOW, &[]);
     assert_eq!(status["entries"], serde_json::json!([]));

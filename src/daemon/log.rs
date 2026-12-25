@@ -101,7 +101,10 @@ impl Logger {
 
     fn append(&self, line: &str) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            // Only `logs/` itself: not a repository that was moved away.
+            if !parent.is_dir() {
+                std::fs::create_dir(parent)?;
+            }
         }
         let size = std::fs::metadata(&self.path).map_or(0, |meta| meta.len());
         if size > 0 && size.saturating_add(line.len() as u64) > self.max_bytes {
