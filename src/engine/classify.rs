@@ -866,6 +866,42 @@ pub fn classify(plan: &[PlannedJob], out: &RunOutput, mode: IfSkipped) -> Vec<Ou
             .for_each(|outcome| demote(outcome, &run_reason));
         return outcomes;
     }
+    // act runs no later stage once a job failed. When the job that failed
+    // is one that is not judged here anyway, the silence of the later ones
+    // comes from that and will be the same next time.
+    let stopped_by = plan.iter().find(|job| {
+        job.preflight.is_some()
+            && lines.iter().any(|line| {
+                line.job_result.as_deref() == Some("failure")
+                    && job
+                        .leaves
+                        .iter()
+                        .any(|leaf| leaf.matches(&line.job, &line.job_id))
+            })
+    });
+    if let Some(stopped_by) = stopped_by {
+        let silent = Reason::new(
+            reason::UPSTREAM_NOT_GREEN,
+            format!(
+                "act did not get to it: it stops after a failure, and `{}`, which is not judged here, failed",
+                stopped_by.key
+            ),
+        );
+        for (job, outcome) in plan.iter().zip(&mut outcomes) {
+            let quiet = !lines.iter().any(|line| {
+                job.leaves
+                    .iter()
+                    .any(|leaf| leaf.matches(&line.job, &line.job_id))
+            });
+            let no_result = outcome
+                .reason
+                .as_ref()
+                .is_some_and(|reason| reason.code == reason::NO_RESULT);
+            if quiet && no_result {
+                outcome.reason = Some(silent.clone());
+            }
+        }
+    }
     // act's exit status and its result lines must tell the same story.
     let failure_printed = lines
         .iter()

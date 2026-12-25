@@ -1886,3 +1886,42 @@ fn a_job_listed_as_not_local_is_unknown_whatever_act_says() {
     );
     assert_eq!(setup.json(test_fails, &[]).0, 1);
 }
+
+/// act stops after a stage with a failure. Behind a job that is not judged
+/// here that silence is no surprise, and must not keep the branch out of a
+/// batch (`no-result` does).
+#[test]
+fn a_job_act_did_not_reach_because_of_a_not_local_one_says_so() {
+    const STAGES: &str = "name: CI\non: pull_request\njobs:\n  db:\n    runs-on: ubuntu-latest\n    steps:\n      - run: x\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n      - run: x\n  build:\n    needs: unit\n    runs-on: ubuntu-latest\n    steps:\n      - run: x\n";
+    let output = raw(
+        &[
+            act_line("db", "failure", "info", "🏁  Job failed"),
+            act_line("unit", "success", "info", "🏁  Job succeeded"),
+        ],
+        1,
+    );
+    let platforms = format!("ubuntu-latest = \"{IMAGE}\"\n");
+    let setup = Setup::with_config(&[("ci.yml", STAGES)], "not_local = [\"db\"]", &platforms);
+    let (status, result) = setup.json(&output, &[]);
+    assert_eq!(status, 2);
+    assert_eq!(summary(&result, "ci.yml/db"), pair("unknown", "not-local"));
+    assert_eq!(summary(&result, "ci.yml/unit"), pair("green", "passed"));
+    assert_eq!(
+        summary(&result, "ci.yml/build"),
+        pair("unknown", "upstream-not-green")
+    );
+    // Without a job that explains it, silence stays what it was.
+    let setup = Setup::with_config(&[("ci.yml", STAGES)], "", &platforms);
+    let quiet = raw(
+        &[
+            act_line("db", "success", "info", "🏁  Job succeeded"),
+            act_line("unit", "success", "info", "🏁  Job succeeded"),
+        ],
+        0,
+    );
+    let (_, result) = setup.json(&quiet, &[]);
+    assert_eq!(
+        summary(&result, "ci.yml/build"),
+        pair("unknown", "no-result")
+    );
+}
