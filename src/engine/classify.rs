@@ -786,11 +786,25 @@ fn only_cleanup_failed(stderr: &str) -> bool {
     let Some(error) = errors.next() else {
         return false;
     };
-    let mut originals = error.split("(original error: ").skip(1).peekable();
+    const FINALLY: &str = "Error occurred running finally: ";
+    const NO_ERROR: &str = " (original error: <nil>)";
+    // Exactly two layers around one message of the Docker client.
+    let cause = error
+        .trim_end()
+        .strip_prefix(FINALLY)
+        .and_then(|rest| rest.strip_prefix(FINALLY))
+        .and_then(|rest| rest.strip_suffix(NO_ERROR))
+        .and_then(|rest| rest.strip_suffix(NO_ERROR));
+    // "in use" and "Conflict": another act run had its hands on the same
+    // containers or volumes, and may have swapped the files under test.
     errors.next().is_none()
-        && error.starts_with("Error occurred running finally: ")
-        && originals.peek().is_some()
-        && originals.all(|original| original.trim_end().starts_with("<nil>)"))
+        && cause.is_some_and(|cause| {
+            let lower = cause.to_ascii_lowercase();
+            lower.contains("docker.sock")
+                && !lower.contains("original error")
+                && !lower.contains("in use")
+                && !lower.contains("conflict")
+        })
 }
 
 /// Classify one run. The result has one entry per planned job, in plan
@@ -857,7 +871,12 @@ pub fn classify(plan: &[PlannedJob], out: &RunOutput, mode: IfSkipped) -> Vec<Ou
         .iter()
         .any(|line| line.job_result.as_deref() == Some("failure"));
     let exit_ok = out.exit_code == Some(0);
-    if !exit_ok && !failure_printed && only_cleanup_failed(out.stderr) {
+    // A step that failed in any stage, a `post:` step too, is more than a
+    // failed cleanup.
+    let step_failed = lines
+        .iter()
+        .any(|line| line.step_result.as_deref() == Some("failure"));
+    if !exit_ok && !failure_printed && !step_failed && only_cleanup_failed(out.stderr) {
         // Every job was over and act says none had an error; Docker was
         // too slow or unwilling to remove a container. As with a timeout,
         // complete success evidence survives and nothing else does.
@@ -925,7 +944,7 @@ mod tests {
     #[test]
     fn rule_data_is_valid() {
         let rules = rules();
-        assert_eq!(rules.version, 2);
+        assert_eq!(rules.version, 3);
         let all = rules
             .stderr_fatal
             .iter()

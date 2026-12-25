@@ -320,7 +320,7 @@ pub fn cached_for_tree_with(
     let Some(version) = runner::act_version(&ctx.act_binary()) else {
         return Ok(None);
     };
-    let Some(key) = cache::key(ctx, tree, &version)? else {
+    let Some(key) = cache::key(ctx, &ctx.git(), tree, &version)? else {
         return Ok(None);
     };
     let Some(mut result) = cache::lookup(ctx, &key)? else {
@@ -433,7 +433,7 @@ pub fn check_commit_with(
     let binary = ctx.act_binary();
     let version = runner::act_version(&binary);
     let key = match &version {
-        Some(version) => cache::key(ctx, &tree, version)?,
+        Some(version) => cache::key(ctx, &git, &tree, version)?,
         None => None,
     };
     // Without the submodules a job needs, neither red nor green means
@@ -597,7 +597,7 @@ pub fn check_commit_with(
     // Nor is the result of a job that reads the commit history: it does
     // not belong to the tree alone.
     if let (Some(before), Some(version)) = (&key, &version) {
-        if let Some(after) = cache::key(ctx, &tree, version)? {
+        if let Some(after) = cache::key(ctx, &git, &tree, version)? {
             if cache::same_inputs(before, &after) {
                 let storable = deterministic && !planned.reads_history;
                 cache::record(ctx, &after, &mut result, storable)?;

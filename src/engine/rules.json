@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "_comment": "Classifier rule data for act's --json output, from the spike against act 0.2.89 (docs/act-findings.md). Substring matches, first match wins, anything unmatched is unknown. With act_only the text counts only where act says it, not in the output of a job. Changing this file changes the cache key of every stored result.",
   "stderr_fatal": [
     {"contains": "", "reason": "act-fatal"}
@@ -15,10 +15,12 @@
     {"contains": "Unable to get the ACTIONS_RUNTIME_TOKEN env variable", "reason": "act-limitation"},
     {"contains": "Failed to CreateArtifact", "reason": "act-limitation"},
     {"contains": "fatal: not a git repository", "reason": "act-limitation"},
-    {"contains": "Not a git repository", "reason": "act-limitation"},
     {"contains": "exitcode '137'", "reason": "container-killed", "act_only": true},
     {"contains": "context deadline exceeded", "reason": "step-timeout", "act_only": true},
-    {"contains": "context canceled", "reason": "cancelled", "act_only": true}
+    {"contains": "context canceled", "reason": "cancelled", "act_only": true},
+    {"contains": "failed to connect to the docker API", "reason": "infra-docker-unavailable", "act_only": true},
+    {"contains": "Cannot connect to the Docker daemon", "reason": "infra-docker-unavailable", "act_only": true},
+    {"contains": "error during connect", "reason": "infra-docker-unavailable", "act_only": true}
   ],
   "setup_failure": [
     {"contains": "failed to connect to the docker API", "reason": "infra-docker-unavailable"},

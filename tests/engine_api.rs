@@ -361,3 +361,32 @@ fn doctor_notes() {
     assert_eq!(level("GitHub token"), Some(Level::Warn));
     assert_eq!(level("machine lock"), None);
 }
+
+/// The tree of a merge exists only in the checkout it was made in. Looked
+/// up in the user's repository its workflow files are simply not found,
+/// and the images they name were missing from the key.
+#[test]
+fn the_cache_key_of_a_merge_reads_the_checkout_it_was_made_in() {
+    let (_repo, ctx) = repo_with("auto-pass\n");
+    let head = ctx.git().rev_parse("HEAD").unwrap();
+    let scratch = git_land::worktree::Scratch::create(&ctx, &head).unwrap();
+    let git = scratch.git();
+    let commit = |container: &str| {
+        let text = format!("name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    container: {container}\n    steps:\n      - run: x\n");
+        std::fs::write(scratch.path().join(".github/workflows/ci.yml"), text).unwrap();
+        git.run(["commit", "--quiet", "-a", "-m", "only here"])
+            .unwrap();
+        git.tree_of("HEAD").unwrap()
+    };
+    let key = |git: &git_land::git::Git, tree: &str| {
+        engine::cache::key(&ctx, git, tree, "act 1").unwrap()
+    };
+
+    let tree = commit("example.invalid/tool:1");
+    let text = key(&git, &tree).expect("a key");
+    assert!(text.contains("example.invalid/tool:1"), "{text}");
+    assert_eq!(key(&ctx.git(), &tree), None, "not known there: no key");
+    // An image nobody can name means no key, here as well.
+    let computed = commit("${{ matrix.image }}");
+    assert_eq!(key(&git, &computed), None);
+}

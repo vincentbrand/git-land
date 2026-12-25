@@ -65,12 +65,13 @@ use serde_json::json;
 
 use crate::context::Context;
 use crate::error::{Error, Result};
+use crate::git::Git;
 use crate::state::db::Migration;
 
 use super::{classify, plan, reason, workflow, CheckResult, Verdict};
 
 /// Bump when the engine's logic changes what a stored result would be.
-pub const ENGINE_VERSION: u32 = 3;
+pub const ENGINE_VERSION: u32 = 4;
 
 pub const MIGRATIONS: &[Migration] = &[
     (
@@ -149,8 +150,7 @@ fn docker(args: &[&str]) -> Option<std::process::Output> {
 }
 
 /// The workflow files of `tree`, as text.
-fn workflow_texts(ctx: &Context, tree: &str) -> Vec<String> {
-    let git = ctx.git();
+fn workflow_texts(ctx: &Context, git: &Git, tree: &str) -> Vec<String> {
     let dir = ctx.config.act.workflows.trim_end_matches('/');
     let Ok(names) = git.run(["ls-tree", "--name-only", &format!("{tree}:{dir}")]) else {
         return Vec::new();
@@ -169,17 +169,17 @@ fn workflow_texts(ctx: &Context, tree: &str) -> Vec<String> {
 /// the runner images of the effective platform map and the `container:`,
 /// `services:` and `docker://` images of the workflow files. `None` when
 /// one of them cannot be determined.
-fn image_ids(ctx: &Context, tree: &str) -> Option<BTreeMap<String, String>> {
+fn image_ids(ctx: &Context, git: &Git, tree: &str) -> Option<BTreeMap<String, String>> {
     let mut platforms = BTreeMap::new();
     let _ = plan::parse_actrc(&plan::user_actrc_text().unwrap_or_default(), &mut platforms);
-    if let Ok(repo_actrc) = ctx.git().run(["cat-file", "-p", &format!("{tree}:.actrc")]) {
+    if let Ok(repo_actrc) = git.run(["cat-file", "-p", &format!("{tree}:.actrc")]) {
         let _ = plan::parse_actrc(&repo_actrc, &mut platforms);
     }
     let mut names: BTreeSet<String> = platforms
         .into_values()
         .chain(ctx.config.act.platforms.values().cloned())
         .collect();
-    for text in workflow_texts(ctx, tree) {
+    for text in workflow_texts(ctx, git, tree) {
         names.extend(workflow::images(&text));
     }
     let mut images = BTreeMap::new();
@@ -206,20 +206,23 @@ fn image_ids(ctx: &Context, tree: &str) -> Option<BTreeMap<String, String>> {
 }
 
 /// The cache key for checking `tree` with `act_version` under the current
-/// config and machine settings; `None` when there cannot be one (see the
+/// config and machine settings. `git` works in the checkout that is
+/// tested: the tree of a merge that was made there exists nowhere else.
+/// `None` when there cannot be one (see the
 /// module documentation) or `act.cache` is off.
-pub fn key(ctx: &Context, tree: &str, act_version: &str) -> Result<Option<String>> {
+pub fn key(ctx: &Context, git: &Git, tree: &str, act_version: &str) -> Result<Option<String>> {
     let act = &ctx.config.act;
     if !act.cache {
         return Ok(None);
     }
-    let Some(images) = image_ids(ctx, tree) else {
+    // Without the workflow files nobody knows which images are used.
+    let Ok(workflows) = git.rev_parse(&format!("{tree}:{}", act.workflows.trim_end_matches('/')))
+    else {
         return Ok(None);
     };
-    let workflows = ctx
-        .git()
-        .rev_parse(&format!("{tree}:{}", act.workflows.trim_end_matches('/')))
-        .unwrap_or_else(|_| "none".to_string());
+    let Some(images) = image_ids(ctx, git, tree) else {
+        return Ok(None);
+    };
     Ok(Some(
         json!({
             "engine": ENGINE_VERSION,

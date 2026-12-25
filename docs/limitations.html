@@ -68,6 +68,7 @@
 <tr><td><strong>Plain <code>git push</code> stops working</strong></td><td>After <code>git land init</code> the gate refuses direct pushes to the main remote.</td><td>That is the design. Use <code>git land add</code>, or the runner. <a href="getting-started.html#gate-warning">Details.</a></td></tr>
 <tr><td><strong>No runner image, no result</strong></td><td>Every job is unknown with <code>no-platform-map</code>.</td><td><a href="getting-started.html#platforms">Map your runner labels.</a></td></tr>
 <tr><td><strong>Nothing happens after <code>add</code></strong></td><td>Branches stay <code>queued</code>.</td><td>No runner is up. Start <code>git land run</code>, or run <code>git land work</code> once.</td></tr>
+<tr><td><strong>A brand-new repository runs nothing</strong></td><td>The first batch pull request stays at “waiting for checks”. Seen twice, in two repositories created minutes earlier: GitHub started no run for a pull request until a commit had been pushed to some other branch there.</td><td>Push any small commit to a new branch, then close and reopen the pull request. Older repositories do not have this.</td></tr>
 <tr><td><strong>Two paid runs per batch</strong></td><td>Workflows that react to both <code>push</code> and <code>pull_request</code> run twice for the batch branch.</td><td><code>git land doctor</code> warns. Limit <code>push</code> to your long-lived branches.</td></tr>
 </tbody></table></div>
 

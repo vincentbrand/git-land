@@ -647,6 +647,21 @@ fn a_failed_cleanup_does_not_take_a_proven_success_away() {
     assert_eq!(judge(&jobs, &pass.stdout, &original), mismatch);
     let two = format!("{CLEANUP}Error: something else\n");
     assert_eq!(judge(&jobs, &pass.stdout, &two), mismatch);
+    // Another act run on the same volumes: the wrong files may have been
+    // tested. This is what the recorded collision printed.
+    let collision = Fixture::load("collide-first").stderr;
+    assert!(collision.contains("(original error: <nil>)"));
+    assert_ne!(judge(&jobs, &pass.stdout, &collision).0, "green");
+    let trailing = CLEANUP.replace("<nil>)\n", "<nil>) and more\n");
+    assert_eq!(judge(&jobs, &pass.stdout, &trailing), mismatch);
+    // A `post:` step that failed is not a cleanup.
+    let post = pass.stdout.replacen(
+        "\"stepResult\":\"success\"",
+        "\"stage\":\"Post\",\"stepResult\":\"failure\"",
+        1,
+    );
+    assert_ne!(post, pass.stdout);
+    assert_ne!(judge(&jobs, &post, CLEANUP).0, "green");
     let bare = "Error: Error occurred running finally: gone\n";
     assert_eq!(judge(&jobs, &pass.stdout, bare), mismatch);
     // A job cannot fake it: only act's own stderr is read.

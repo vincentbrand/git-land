@@ -62,6 +62,9 @@ pub struct Steps {
     pub problem: Option<String>,
     /// A git command that needs more than the checked-out commit.
     pub history: Option<String>,
+    /// A git command shows the commit itself (message, author): the answer
+    /// is not a matter of the tree alone.
+    pub shows_commit: bool,
     /// A checkout step asks for the whole history (`fetch-depth: 0`).
     pub full_history: bool,
 }
@@ -77,6 +80,7 @@ impl Steps {
             self.history.clone_from(&other.history);
         }
         self.full_history |= other.full_history;
+        self.shows_commit |= other.shows_commit;
     }
 }
 
@@ -131,25 +135,39 @@ pub struct Refs {
     pub env: BTreeSet<String>,
     /// The subset of `env` read inside an `if:`.
     pub cond_env: BTreeSet<String>,
-    /// Names below `runner.` read inside an `if:`, lower case.
+    /// Names below `runner.`, lower case (`*` for a computed one).
+    pub runner: BTreeSet<String>,
+    /// The subset of `runner` read inside an `if:`.
     pub cond_runner: BTreeSet<String>,
+    /// An `if:` reads `needs`.
+    pub cond_needs: bool,
     /// An `if:` reads `inputs`.
     pub cond_inputs: bool,
-    /// `env:` entries by name, upper case, with what each value reads:
-    /// `(github paths, env names)`.
-    pub env_defs: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+    /// `env:` entries by name, upper case, with what each value reads.
+    pub env_defs: BTreeMap<String, EnvDef>,
+}
+
+/// What the value of an `env:` entry is computed from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvDef {
+    pub github: BTreeSet<String>,
+    pub env: BTreeSet<String>,
+    pub runner: BTreeSet<String>,
 }
 
 impl Refs {
     pub fn merge(&mut self, other: &Refs) {
         self.env.extend(other.env.iter().cloned());
         self.cond_env.extend(other.cond_env.iter().cloned());
+        self.runner.extend(other.runner.iter().cloned());
         self.cond_runner.extend(other.cond_runner.iter().cloned());
         self.cond_inputs |= other.cond_inputs;
-        for (name, (github, env)) in &other.env_defs {
+        self.cond_needs |= other.cond_needs;
+        for (name, def) in &other.env_defs {
             let entry = self.env_defs.entry(name.clone()).or_default();
-            entry.0.extend(github.iter().cloned());
-            entry.1.extend(env.iter().cloned());
+            entry.github.extend(def.github.iter().cloned());
+            entry.env.extend(def.env.iter().cloned());
+            entry.runner.extend(def.runner.iter().cloned());
         }
         self.secrets.extend(other.secrets.iter().cloned());
         self.vars.extend(other.vars.iter().cloned());
@@ -368,6 +386,7 @@ fn scan_steps(steps: &Yaml) -> Steps {
     let mut local_actions = BTreeSet::new();
     let mut history = None;
     let mut full_history = false;
+    let mut shows_commit = false;
     let key = |name: &str| Yaml::String(name.to_string());
     for step in steps.as_vec().into_iter().flatten() {
         let Some(step) = step.as_hash() else { continue };
@@ -402,7 +421,12 @@ fn scan_steps(steps: &Yaml) -> Steps {
             }
             for command in git_commands(&script) {
                 match git_needs(&command) {
-                    GitNeeds::Commit => {}
+                    GitNeeds::Commit => {
+                        shows_commit |= matches!(
+                            command[0].as_str(),
+                            "log" | "shortlog" | "show" | "rev-list" | "branch" | "diff-tree"
+                        );
+                    }
                     GitNeeds::History => {
                         history.get_or_insert(format!("git {}", command.join(" ")));
                     }
@@ -416,6 +440,7 @@ fn scan_steps(steps: &Yaml) -> Steps {
     out.local_actions = local_actions;
     out.history = history;
     out.full_history = full_history;
+    out.shows_commit = shows_commit;
     out
 }
 
@@ -843,6 +868,13 @@ fn scan_tree(node: &Yaml, whole: bool, refs: &mut Refs) {
         Yaml::Array(items) => items.iter().for_each(|item| scan_tree(item, false, refs)),
         Yaml::Hash(map) => {
             for (key, value) in map {
+                // It decides whether a failure counts.
+                if let (Some("continue-on-error"), Some(text)) = (key.as_str(), value.as_str()) {
+                    if text.contains("${{") {
+                        scan_text(text, true, refs);
+                    }
+                    continue;
+                }
                 scan_tree(value, key.as_str() == Some("if"), refs);
                 if key.as_str() == Some("env") {
                     define_env(value, refs);
@@ -860,8 +892,9 @@ fn define_env(node: &Yaml, refs: &mut Refs) {
         let mut found = Refs::default();
         scan_tree(value, false, &mut found);
         let entry = refs.env_defs.entry(name.to_ascii_uppercase()).or_default();
-        entry.0.extend(found.github);
-        entry.1.extend(found.env);
+        entry.github.extend(found.github);
+        entry.env.extend(found.env);
+        entry.runner.extend(found.runner);
     }
 }
 
@@ -930,13 +963,15 @@ fn scan_expression(expression: &str, condition: bool, refs: &mut Refs) {
             .env
             .insert(name.map_or_else(|| "*".to_string(), |name| name.to_ascii_uppercase()));
     }
+    found.runner = context_uses(&lower, "runner")
+        .into_iter()
+        .map(|(name, _)| name.unwrap_or_else(|| "*".to_string()))
+        .collect();
     if condition {
         found.cond_github = found.github.clone();
         found.cond_env = found.env.clone();
-        found.cond_runner = context_uses(&lower, "runner")
-            .into_iter()
-            .map(|(name, _)| name.unwrap_or_else(|| "*".to_string()))
-            .collect();
+        found.cond_runner = found.runner.clone();
+        found.cond_needs = !word_positions(&lower, "needs").is_empty();
         found.cond_inputs = !word_positions(&lower, "inputs").is_empty();
     }
     refs.merge(&found);

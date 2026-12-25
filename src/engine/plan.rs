@@ -634,8 +634,22 @@ fn plan_job(
         reusable: job.uses.is_some(),
         preflight: job_rules(job, settings),
         own_flagged: true,
-        reads_history: job.steps.history.is_some(),
+        reads_history: job.steps.history.is_some() || job.steps.shows_commit,
     };
+    // A step's `if:` on `needs.*` is as good as the jobs behind it.
+    if planned.preflight.is_none() && job.body.cond_needs {
+        let mut seen = BTreeSet::new();
+        planned.preflight = job
+            .needs
+            .iter()
+            .find_map(|need| upstream_untrusted(wf, need, settings, read_callee, &mut seen))
+            .map(|why| {
+                Reason::new(
+                    reason::UNTRUSTED_CONTEXT,
+                    format!("a step's `if:` reads `needs`, and {why}; the step could be skipped here and run on GitHub"),
+                )
+            });
+    }
     if settings
         .not_local
         .iter()
@@ -701,7 +715,7 @@ fn plan_job(
         planned.own_flagged = false;
         for (inner, leaf) in callee.jobs.iter().zip(&mut planned.leaves) {
             let mut inner = with_local_actions(inner, read_callee);
-            planned.reads_history |= inner.steps.history.is_some();
+            planned.reads_history |= inner.steps.history.is_some() || inner.steps.shows_commit;
             if inner.body.cond_inputs {
                 // Its inputs are what the caller passes.
                 inner.body.github.extend(job.body.github.iter().cloned());
@@ -937,11 +951,7 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
             repository_hint(path)
         ));
     }
-    if let Some(name) = body
-        .cond_runner
-        .iter()
-        .find(|name| !matches!(name.as_str(), "os" | "temp" | "tool_cache" | "debug"))
-    {
+    if let Some(name) = body.cond_runner.iter().find(|name| !runner_trusted(name)) {
         return Some(format!(
             "a step's `if:` reads runner.{name}, which describes this machine; the step could be skipped here and run on GitHub"
         ));
@@ -961,6 +971,14 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
                 "a step's `if:` reads an input, and the job passes on github.{path}, which is not the same locally as on GitHub"
             ));
         }
+        if let Some(name) = body.runner.iter().find(|name| !runner_trusted(name)) {
+            return Some(format!(
+                "a step's `if:` reads an input, and the job passes on runner.{name}, which describes this machine"
+            ));
+        }
+    }
+    if body.env.contains("ACT") {
+        return Some("reads env.ACT, which is only set by act".to_string());
     }
     body.github
         .iter()
@@ -984,6 +1002,11 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
         })
 }
 
+/// Is `runner.<name>` the same here as on GitHub, or only a path?
+fn runner_trusted(name: &str) -> bool {
+    matches!(name, "os" | "temp" | "tool_cache" | "debug")
+}
+
 /// Why `env.<name>` in a condition may differ from GitHub.
 fn untrusted_env(
     name: &str,
@@ -997,19 +1020,32 @@ fn untrusted_env(
     if name == "*" {
         return Some("the env context with a computed key".to_string());
     }
-    if let Some((github, env)) = body.env_defs.get(name) {
-        if let Some(path) = github.iter().find(|path| !github_trusted(path, settings)) {
+    if let Some(def) = body.env_defs.get(name) {
+        if let Some(machine) = def.runner.iter().find(|name| !runner_trusted(name)) {
+            return Some(format!(
+                "env.{name}, which is runner.{machine} and describes this machine"
+            ));
+        }
+        if let Some(path) = def.github.iter().find(|p| !github_trusted(p, settings)) {
             return Some(format!(
                 "env.{name}, which is github.{path} and not the same locally as on GitHub"
             ));
         }
-        return env
+        return def
+            .env
             .iter()
             .find_map(|inner| untrusted_env(inner, body, settings, seen));
     }
-    // Not defined in the workflow: act's own, or set by an earlier step.
-    (name == "ACT" || name.starts_with("GITHUB_") || name.starts_with("RUNNER_"))
-        .then(|| format!("env.{name}, which act sets differently than GitHub"))
+    // Not defined in the workflow: set by an earlier step, or act's own.
+    // On GitHub the env context does not hold the runner's variables.
+    let by_act = ["ACT_", "ACTIONS_", "GITHUB_", "RUNNER_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || matches!(
+            name,
+            "ACT" | "CI" | "IMAGEOS" | "IMAGEVERSION" | "HOME" | "PATH"
+        );
+    by_act.then(|| format!("env.{name}, which act sets differently than GitHub"))
 }
 
 /// Why this text reads something whose local value may differ from
@@ -1599,6 +1635,9 @@ pub(crate) mod tests {
             "env.GITHUB_ACTOR != 'nektos/act'",
             "env['ACT'] != 'true'",
             "contains(toJSON(env), 'x')",
+            "env.CI != 'true'",
+            "env.ImageOS == ''",
+            "${{ !env.ACTIONS_RUNTIME_TOKEN }}",
         ] {
             assert_eq!(
                 code_with("", &guarded(condition), &[]),
@@ -1619,6 +1658,42 @@ pub(crate) mod tests {
         assert_eq!(code_with(env, &guarded("env.WHO != 'x'"), &[]), untrusted);
         assert_eq!(code_with(env, &guarded("env.AGAIN != 'x'"), &[]), untrusted);
         assert_eq!(code_with(env, &guarded("env.FIXED == 'yes'"), &[]), None);
+        let env = "env:\n  ARCH: ${{ runner.arch }}\n  OS: ${{ runner.os }}\n";
+        assert_eq!(
+            code_with(env, &guarded("env.ARCH == 'X64'"), &[]),
+            untrusted
+        );
+        assert_eq!(code_with(env, &guarded("env.OS == 'Linux'"), &[]), None);
+        // Not an `if:`, but it decides whether a failure counts.
+        for (value, code) in [
+            ("${{ env.ACT == 'true' }}", untrusted),
+            ("${{ github.actor == 'x' }}", untrusted),
+            ("true", None),
+            ("${{ env.MODE == 'x' }}", None),
+        ] {
+            let step = format!("      - run: exit 1\n        continue-on-error: {value}\n");
+            assert_eq!(code_with("", &step, &[]), code, "{value}");
+        }
+        assert_eq!(
+            code_with("", "      - run: test -z ${{ env.ACT }}\n", &[]),
+            untrusted
+        );
+    }
+
+    #[test]
+    fn a_step_condition_on_needs_is_as_good_as_the_job_behind_it() {
+        let code = |output: &str| {
+            let text = format!("on: pull_request\njobs:\n  setup:\n    runs-on: ubuntu-latest\n    outputs:\n      full: {output}\n    steps:\n      - run: x\n  t:\n    needs: setup\n    runs-on: ubuntu-latest\n    steps:\n      - if: needs.setup.outputs.full == 'true'\n        run: exit 1\n");
+            plan_of(&[("ci.yml", &text)], &settings()).jobs[1]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        assert_eq!(
+            code("${{ github.actor != 'x' }}"),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        assert_eq!(code("${{ steps.a.outputs.b }}"), None);
     }
 
     #[test]
@@ -1643,6 +1718,11 @@ pub(crate) mod tests {
         // An untrusted value handed over as an input.
         let with = format!("{uses}        with: {{who: \"${{{{ github.actor }}}}\"}}\n");
         let by_input = action("    - if: inputs.who != 'a'\n      run: exit 1\n");
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        let with = format!("{uses}        with: {{who: \"${{{{ runner.arch }}}}\"}}\n");
         assert_eq!(
             code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
             Some(reason::UNTRUSTED_CONTEXT)
