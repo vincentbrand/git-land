@@ -1,0 +1,7 @@
+name: Good
+on: [pull_request]
+jobs:
+  good:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "good"

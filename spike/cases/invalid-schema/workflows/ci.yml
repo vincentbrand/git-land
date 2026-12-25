@@ -1,0 +1,12 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    stepz:
+      - run: echo "typo in steps key"
+  needs-ghost:
+    runs-on: ubuntu-latest
+    needs: ghost
+    steps:
+      - run: echo "needs a job that does not exist"

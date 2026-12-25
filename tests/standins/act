@@ -1,0 +1,926 @@
+#!/usr/bin/env python3
+"""Scripted stand-in for nektos/act (modelled on act 0.2.89). See README.md.
+
+Takes the arguments real act takes, picks a scenario and either replays a
+recorded fixture (tests/fixtures/act/<name>/) byte for byte or generates
+output in act's format from a small JSON spec. Python 3.9, stdlib only.
+"""
+import datetime
+import fcntl
+import glob
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DEFAULT_VERSION = "0.2.89"
+DEFAULT_IMAGE = "node:22-trixie-slim"
+
+# ----------------------------------------------------------------------------
+# argv, parsed the way act (cobra) does
+# ----------------------------------------------------------------------------
+VALUE_FLAGS = {
+    "--action-cache-path", "-a", "--actor", "--artifact-server-addr",
+    "--artifact-server-path", "--artifact-server-port", "--cache-server-addr",
+    "--cache-server-external-url", "--cache-server-path", "--cache-server-port",
+    "--concurrent-jobs", "--container-architecture", "--container-cap-add",
+    "--container-cap-drop", "--container-daemon-socket", "--container-options",
+    "--defaultbranch", "-C", "--directory", "--env", "--env-file", "-e",
+    "--eventpath", "--github-instance", "--input", "--input-file", "-j", "--job",
+    "--local-repository", "--matrix", "--network", "-P", "--platform",
+    "--remote-name", "--replace-ghe-action-token-with-github-com",
+    "--replace-ghe-action-with-github-com", "-s", "--secret", "--secret-file",
+    "--userns", "--var", "--var-file", "-W", "--workflows",
+}
+BOOL_FLAGS = {
+    "--action-offline-mode", "-b", "--bind", "--bug-report", "--detect-event",
+    "-n", "--dryrun", "-g", "--graph", "-h", "--help", "--insecure-secrets",
+    "--json", "-l", "--list", "--list-options", "--log-prefix-job-id",
+    "--man-page", "--no-cache-server", "--no-recurse", "--no-skip-checkout",
+    "--privileged", "-p", "--pull", "-q", "--quiet", "--rebuild", "-r", "--reuse",
+    "--rm", "--strict", "--use-gitignore", "--use-new-action-cache", "--validate",
+    "-v", "--verbose", "--version", "-w", "--watch",
+}
+ALIASES = {"-a": "--actor", "-C": "--directory", "-e": "--eventpath", "-j": "--job",
+           "-P": "--platform", "-s": "--secret", "-W": "--workflows", "-b": "--bind",
+           "-n": "--dryrun", "-g": "--graph", "-h": "--help", "-l": "--list",
+           "-p": "--pull", "-q": "--quiet", "-r": "--reuse", "-v": "--verbose",
+           "-w": "--watch"}
+
+
+class Args:
+    def __init__(self):
+        self.flags = {}      # canonical long name -> list of values (bools: ["true"/"false"])
+        self.positional = []
+
+    def get(self, name, default=None):
+        v = self.flags.get(name)
+        return v[-1] if v else default
+
+    def all(self, name):
+        return self.flags.get(name, [])
+
+    def on(self, name):
+        return self.get(name, "false") != "false"
+
+
+def usage_error(msg):
+    sys.stderr.write("Error: %s\n" % msg)
+    sys.exit(1)
+
+
+def parse_args(argv):
+    a = Args()
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        i += 1
+        if tok == "--":
+            a.positional += argv[i:]
+            break
+        if not tok.startswith("-") or tok == "-":
+            a.positional.append(tok)
+            continue
+        name, eq, val = tok.partition("=")
+        if name in VALUE_FLAGS:
+            if not eq:
+                if i >= len(argv):
+                    usage_error("flag needs an argument: %s" % name)
+                val = argv[i]
+                i += 1
+            a.flags.setdefault(ALIASES.get(name, name), []).append(val)
+        elif name in BOOL_FLAGS:
+            a.flags.setdefault(ALIASES.get(name, name), []).append(val if eq else "true")
+        elif (not name.startswith("--") and len(name) > 2
+              and all("-" + c in BOOL_FLAGS for c in name[1:])):
+            for c in name[1:]:                      # combined short bools, e.g. -ln
+                a.flags.setdefault(ALIASES.get("-" + c, "-" + c), []).append("true")
+        else:
+            usage_error("unknown %s: %s" % (
+                "flag" if name.startswith("--") else "shorthand flag", name))
+    return a
+
+
+# ----------------------------------------------------------------------------
+# a very small reader for workflow YAML (block style, as people write workflows)
+# ----------------------------------------------------------------------------
+def _unq(s):
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
+        return s[1:-1]
+    return s
+
+
+def _strip_comment(s):
+    out, q = [], None
+    for idx, ch in enumerate(s):
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+        elif ch == "#" and (idx == 0 or s[idx - 1] in " \t"):
+            break
+        out.append(ch)
+    return "".join(out).rstrip()
+
+
+def _inline_list(v):
+    v = v.strip()
+    if v.startswith("[") and v.endswith("]"):
+        return [_unq(x) for x in v[1:-1].split(",") if x.strip()]
+    return None
+
+
+def _kv(text):
+    """'key: value' -> (key, value) ; value '' when nothing follows the colon."""
+    if text.startswith(("'", '"')):
+        q = text[0]
+        end = text.find(q, 1)
+        if end > 0 and text[end + 1:end + 2] == ":":
+            return text[1:end], text[end + 2:].strip()
+    k, sep, v = text.partition(":")
+    if not sep or (v and not v.startswith((" ", "\t"))):
+        return None, None
+    return k.strip(), v.strip()
+
+
+def _scalar_or_list(value, body, start, indent):
+    """Value of a key that may be a scalar, an inline list or a block list."""
+    if value:
+        lst = _inline_list(value)
+        return lst if lst is not None else [_unq(value)]
+    out = []
+    for ind, text in body[start:]:
+        if ind < indent or (ind == indent and not text.startswith("- ")):
+            break
+        if text.startswith("- "):
+            out.append(_unq(text[2:]))
+    return out
+
+
+def parse_workflow(path):
+    try:
+        raw = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return None
+    lines = []
+    for ln in raw:
+        s = _strip_comment(ln)
+        if s.strip():
+            lines.append((len(s) - len(s.lstrip(" ")), s.strip()))
+    wf = {"file": os.path.basename(path), "name": os.path.basename(path),
+          "events": [], "jobs": []}
+    i = 0
+    while i < len(lines):
+        ind, text = lines[i]
+        i += 1
+        if ind != 0:
+            continue
+        k, v = _kv(text)
+        if k == "name" and v:
+            wf["name"] = _unq(v)
+        elif k in ("on", "true"):
+            if v:
+                wf["events"] = _inline_list(v) or [_unq(v)]
+            else:
+                sub = None
+                for ind2, t2 in lines[i:]:
+                    if ind2 == 0:
+                        break
+                    sub = ind2 if sub is None else sub
+                    if ind2 == sub:
+                        wf["events"].append(
+                            _unq(t2[2:]) if t2.startswith("- ") else (_kv(t2)[0] or t2))
+        elif k == "jobs":
+            jind = None
+            j = i
+            while j < len(lines) and lines[j][0] > 0:
+                ind2, t2 = lines[j]
+                jind = ind2 if jind is None else jind
+                if ind2 == jind:
+                    jid = _kv(t2)[0]
+                    end = j + 1
+                    while end < len(lines) and lines[end][0] > jind:
+                        end += 1
+                    wf["jobs"].append(_parse_job(jid, lines[j + 1:end]))
+                    j = end
+                else:
+                    j += 1
+    return wf
+
+
+def _parse_job(jid, body):
+    job = {"id": jid, "name": jid, "needs": [], "runs_on": [], "if": None,
+           "uses": None, "steps": []}
+    if not body:
+        return job
+    bind = body[0][0]
+    for n, (ind, text) in enumerate(body):
+        if ind != bind:
+            continue
+        k, v = _kv(text)
+        if k == "name" and v:
+            job["name"] = _unq(v)
+        elif k == "needs":
+            job["needs"] = _scalar_or_list(v, body, n + 1, bind)
+        elif k == "runs-on":
+            job["runs_on"] = _scalar_or_list(v, body, n + 1, bind)
+        elif k == "if":
+            job["if"] = _unq(v)
+        elif k == "uses":
+            job["uses"] = _unq(v)
+        elif k == "steps":
+            item = None
+            m = n + 1
+            while m < len(body) and (body[m][0] > bind or body[m][1].startswith("- ")):
+                sind, st = body[m]
+                if st.startswith("- ") and (item is None or sind <= item["_ind"]):
+                    item = {"_ind": sind}
+                    job["steps"].append(item)
+                    st = st[2:].strip()
+                sk, sv = _kv(st)
+                if item is not None and sk in ("name", "uses", "run") and sk not in item:
+                    if sk == "run" and sv in ("|", ">", "|-", ">-", "|+", ">+", ""):
+                        sv = body[m + 1][1] if m + 1 < len(body) else ""
+                    item[sk] = _unq(sv)
+                m += 1
+            job["steps"] = [s.get("name") or s.get("uses") or s.get("run") or "step"
+                            for s in job["steps"]]
+    return job
+
+
+def discover(workdir, args):
+    """Workflows act would load: -W path (file or dir) or .github/workflows."""
+    w = args.get("--workflows", "./.github/workflows/")
+    p = w if os.path.isabs(w) else os.path.join(workdir, w)
+    if os.path.isdir(p):
+        files = sorted(glob.glob(os.path.join(p, "*.yml")) + glob.glob(os.path.join(p, "*.yaml")))
+    elif os.path.isfile(p):
+        files = [p]
+    else:
+        files = []
+    return [wf for wf in (parse_workflow(f) for f in files) if wf]
+
+
+def event_name(args):
+    return args.positional[0] if args.positional else None
+
+
+def planned_jobs(workflows, args):
+    """(workflow, job) pairs act would plan, mirroring what the spike observed:
+    without -j: jobs of workflows that listen to the event (default event: push);
+    with -j: that job in every workflow regardless of event, plus its `needs`."""
+    ev = event_name(args)
+    jid = args.get("--job")
+    out = []
+    if jid:
+        for wf in workflows:
+            byid = {j["id"]: j for j in wf["jobs"]}
+            want, stack = [], [jid] if jid in byid else []
+            while stack:
+                x = stack.pop()
+                if x in want or x not in byid:
+                    continue
+                want.append(x)
+                stack += byid[x]["needs"]
+            out += [(wf, j) for j in wf["jobs"] if j["id"] in want]
+        return out
+    for wf in workflows:
+        if ev is None:
+            if "push" not in wf["events"] and len(workflows) > 1:
+                continue
+        elif ev not in wf["events"]:
+            continue
+        out += [(wf, j) for j in wf["jobs"]]
+    return out
+
+
+def stage_of(job, byid, seen=()):
+    if job["id"] in seen:
+        return 0
+    deps = [byid[n] for n in job["needs"] if n in byid]
+    return 1 + max(stage_of(d, byid, seen + (job["id"],)) for d in deps) if deps else 0
+
+
+# ----------------------------------------------------------------------------
+# output in act's format
+# ----------------------------------------------------------------------------
+def now():
+    return datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+
+def jline(d):
+    d["time"] = now()
+    return json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def go_duration(ns):
+    if ns >= 1_000_000_000:
+        return ("%.9f" % (ns / 1e9)).rstrip("0").rstrip(".") + "s"
+    return ("%.6f" % (ns / 1e6)).rstrip("0").rstrip(".") + "ms"
+
+
+STDERR_DOCKER = ("Using docker host 'unix:///var/run/docker.sock', and daemon socket "
+                 "'unix:///var/run/docker.sock'")
+NO_STAGES = ("Error: Could not find any stages to run. View the valid jobs with `act --list`. "
+             "Use `act --help` to find how to filter by Job ID/Workflow/Event Name\n")
+DOCKER_DOWN_MSG = ("unable to determine if image already exists for image '%s' (): failed to "
+                   "connect to the docker API at unix:///var/run/docker.sock; check if the path "
+                   "is correct and if the daemon is running: dial unix /var/run/docker.sock: "
+                   "connect: no such file or directory")
+PULL_MSG = ("Error response from daemon: pull access denied for %s, repository does not exist "
+            "or may require 'docker login'")
+
+ALIASES_RESULT = {
+    "pass": "success", "green": "success", "ok": "success",
+    "fail": "failure", "red": "failure",
+    "unsupported-runner": "skipped-unsupported-runner",
+    "skipped-if": "skipped", "upstream-failed": "skipped",
+    "image-pull-failed": "image-pull-fails", "hang": "no-result",
+}
+KNOWN_RESULTS = {"success", "failure", "missing-secret", "skipped-unsupported-runner",
+                 "skipped", "docker-down", "image-pull-fails", "setup-failure",
+                 "action-download-failed", "cancelled", "no-result", "container-killed"}
+
+
+class Job:
+    def __init__(self, jid, spec, wf_name, found):
+        if isinstance(spec, str):
+            spec = {"result": spec}
+        spec = dict(spec or {})
+        r = spec.get("result", "success")
+        r = ALIASES_RESULT.get(r, r)
+        if r not in KNOWN_RESULTS:
+            usage_error("act stand-in: unknown job result %r for job %r" % (r, jid))
+        self.id = jid
+        self.result = r
+        self.workflow = spec.get("workflow") or wf_name
+        self.name = spec.get("name") or (found or {}).get("name") or jid
+        self.needs = spec.get("needs")
+        if self.needs is None:
+            self.needs = list((found or {}).get("needs") or [])
+        if isinstance(self.needs, str):
+            self.needs = [self.needs]
+        self.matrix = spec.get("matrix") or [None]
+        self.failing_legs = spec.get("failing_legs")
+        self.step = spec.get("step")
+        self.steps = spec.get("steps") or (found or {}).get("steps") or None
+        self.output = spec.get("output")
+        self.exit = spec.get("exit_code", 1)
+        self.runs_on = spec.get("runs_on") or "macos-latest"
+        self.message = spec.get("message")
+        self.spec = spec
+
+
+class Emitter:
+    def __init__(self, dryrun, image):
+        self.dryrun = dryrun
+        self.image = image
+        self.seq = 0
+
+    def base(self, label, job, matrix):
+        return {"dryrun": self.dryrun, "job": label, "jobID": job.id, "level": "info",
+                "matrix": matrix or {}}
+
+    def setup(self, b, msg, **kw):
+        d = dict(b, msg=msg, step="Set up job", stepid=["--setup-job"])
+        d.update(kw)
+        return d
+
+    def main(self, b, idx, step, msg, stage="Main", **kw):
+        d = dict(b, msg=msg, stage=stage, step=step, stepID=[str(idx)])
+        d.update(kw)
+        return d
+
+    def ns(self):
+        self.seq += 1
+        return 40_000_000 + self.seq * 1_234_567
+
+    def leg(self, job, label, matrix, result, sibling_failed):
+        """Lines of one job (or one matrix leg), and its outcome
+        (None = no jobResult line, else 'success'/'failure')."""
+        b = self.base(label, job, matrix)
+        if result == "skipped":
+            return [], None
+        if result == "skipped-unsupported-runner":
+            return [dict(b, msg="\U0001F6A7  Skipping unsupported platform -- Try running "
+                                "with `-P %s=...`" % job.runs_on)], None
+        img = self.image
+        L = [self.setup(b, "⭐ Run Set up job")]
+        if matrix:
+            L.insert(0, dict(b, msg="\U0001F9EA  Matrix: map[%s]" % " ".join(
+                "%s:%s" % kv for kv in sorted(matrix.items()))))
+        L.append(self.setup(b, "\U0001F680  Start image=%s" % img))
+        L.append(self.setup(b, "  \U0001F433  docker pull image=%s platform= username= "
+                               "forcePull=%s" % (img, "true" if self.dryrun else "false")))
+        if result in ("docker-down", "image-pull-fails", "setup-failure") and not self.dryrun:
+            msg = job.message or {"docker-down": DOCKER_DOWN_MSG % img,
+                                  "image-pull-fails": PULL_MSG % img,
+                                  "setup-failure": "invalid reference format"}[result]
+            L.append(self.setup(b, msg, level="error"))
+            L.append(self.setup(b, "  ❌  Failure - Set up job", stepResult="failure"))
+            L.append(dict(b, jobResult="failure", msg="\U0001F3C1  Job failed"))
+            job.stderr_error = "Error: %s" % msg
+            return L, "failure"
+        tail = 'entrypoint=["tail" "-f" "/dev/null"] cmd=[] network="host"'
+        L.append(self.setup(b, "  \U0001F433  docker create image=%s platform= %s" % (img, tail)))
+        L.append(self.setup(b, "  \U0001F433  docker run image=%s platform= %s" % (img, tail)))
+        L.append(self.setup(b, "  \U0001F433  docker exec cmd=[node --no-warnings -e "
+                               "console.log(process.execPath)] user= workdir="))
+        L.append(self.setup(b, "  ✅  Success - Set up job", stepResult="success"))
+
+        failing = result in ("failure", "missing-secret", "container-killed", "cancelled",
+                             "no-result", "action-download-failed") and not self.dryrun
+        fail_step = job.step or (job.steps[-1] if job.steps else {
+            "missing-secret": "Use token",
+            "action-download-failed": "example-org/no-such-action@v1",
+            "cancelled": "Hang", "no-result": "Hang"}.get(result, "Run tests"))
+        steps = list(job.steps or ([fail_step] if failing else ["Run"]))
+        if failing and fail_step not in steps:
+            steps.append(fail_step)
+        out = job.output
+        if out is None:
+            out = {"missing-secret": ["DEPLOY_TOKEN is empty"],
+                   "failure": ["1 failed, 2 passed"]}.get(result, [])
+        if isinstance(out, str):
+            out = [out]
+        outcome = "success"
+        for idx, step in enumerate(steps):
+            is_fail = failing and step == fail_step
+            if is_fail and result == "action-download-failed":
+                url = "https://github.com/" + step.split("@")[0]
+                ref = step.split("@")[1] if "@" in step else "main"
+                L.append(self.main(b, idx, step, "  ☁  git clone '%s' # ref=%s" % (url, ref),
+                                   stage="Pre"))
+                L.append(self.main(b, idx, step, "Unable to clone %s refs/heads/%s: repository "
+                                   "not found: Repository not found." % (url, ref),
+                                   stage="Pre", level="error"))
+                L.append(self.main(b, idx, step, "repository not found: Repository not found.",
+                                   stage="Pre", level="error"))
+                L.append(dict(b, jobResult="failure", msg="\U0001F3C1  Job failed"))
+                job.stderr_error = "Error: repository not found: Repository not found."
+                return L, "failure"
+            L.append(self.main(b, idx, step, "⭐ Run Main %s" % step))
+            L.append(self.main(b, idx, step, "  \U0001F433  docker exec cmd=[bash -e "
+                               "/var/run/act/workflow/%d] user= workdir=" % idx))
+            if self.dryrun:
+                L.append(self.main(b, idx, step, "  ✅  Success - Main %s" % step,
+                                   stepResult="success"))
+                continue
+            if not is_fail:
+                ns = self.ns()
+                L.append(self.main(b, idx, step, "  ✅  Success - Main %s [%s]" % (
+                    step, go_duration(ns)), executionTime=ns, stepResult="success"))
+                continue
+            for text in out:
+                L.append(self.main(b, idx, step, text + "\n", raw_output=True))
+            if result == "no-result":
+                return L, None
+            ns = self.ns()
+            if result == "cancelled":
+                L.append(self.main(b, idx, step, "Reevaluate condition  due to cancellation"))
+            L.append(self.main(b, idx, step, "  ❌  Failure - Main %s [%s]" % (
+                step, go_duration(ns)), executionTime=ns, stepResult="failure"))
+            if result == "cancelled":
+                L.append(self.main(b, idx, step, "context canceled", level="error"))
+                L.append(self.main(b, idx, step, "Result condition keepStepRunning=false"))
+                L.append(dict(b, jobResult="failure", msg="\U0001F3C1  Job failed"))
+                job.stderr_error = "Error: context canceled"
+                return L, "failure"
+            code = 137 if result == "container-killed" else job.exit
+            L.append(self.main(b, idx, step, "exitcode '%s': failure" % code, level="error"))
+            job.stderr_error = "Error: Job '%s' failed" % job.name
+            outcome = "failure"
+            break
+        c = dict(b, step="Complete job", stepid=["--complete-job"])
+        L.append(dict(c, msg="⭐ Run Complete job"))
+        L.append(dict(c, msg="Cleaning up container for job %s" % job.name))
+        L.append(dict(c, msg="  ✅  Success - Complete job", stepResult="success"))
+        failed = outcome == "failure" or sibling_failed
+        L.append(dict(b, jobResult="failure" if failed else "success",
+                      msg="\U0001F3C1  Job failed" if failed else "\U0001F3C1  Job succeeded"))
+        return L, outcome
+
+
+def synth(spec, args, workdir):
+    """Generate (stdout, stderr, exit_code) for a synthetic spec."""
+    dry = args.on("--dryrun")
+    image = DEFAULT_IMAGE
+    for p in args.all("--platform"):
+        k, _, v = p.partition("=")
+        if k == "ubuntu-latest" and v:
+            image = v
+    found = {}
+    order = []
+    wf_default = spec.get("workflow")
+    in_workflows = set()
+    if spec.get("discover", True):
+        wfs = discover(workdir, args)
+        in_workflows = {j["id"] for wf in wfs for j in wf["jobs"]}
+        for wf, j in planned_jobs(wfs, args):
+            found[j["id"]] = dict(j, workflow=wf["name"])
+            order.append(j["id"])
+    jobs_spec = spec.get("jobs") or {}
+    default = spec.get("default", "success")
+    force = spec.get("run_error") or (
+        "docker-down" if os.environ.get("ACT_STANDIN_DOCKER_DOWN") else None)
+    jobs = []
+    # jobs named in the spec but in no workflow file are added; jobs of the
+    # workflow files that act would not plan (event, -j) stay out
+    for jid in order + [j for j in jobs_spec if j not in order and j not in in_workflows]:
+        f = found.get(jid)
+        js = jobs_spec.get(jid, default)
+        if force:
+            js = dict(js if isinstance(js, dict) else {}, result=force)
+        jobs.append(Job(jid, js, wf_default or (f or {}).get("workflow") or "CI", f))
+    byid = {j.id: j for j in jobs}
+
+    want = args.get("--job")
+    if want:                            # act's -j: the job and everything it needs
+        if want not in byid:
+            jobs = []
+        else:
+            keep, stack = set(), [want]
+            while stack:
+                x = stack.pop()
+                if x in keep or x not in byid:
+                    continue
+                keep.add(x)
+                stack += byid[x].needs
+            jobs = [j for j in jobs if j.id in keep]
+    err = [json.dumps({"level": "info", "msg": STDERR_DOCKER, "time": now()},
+                      separators=(",", ":"))]
+    if args.get("--artifact-server-path"):
+        err.append(json.dumps({"level": "info", "msg": "Start server on http://192.0.2.10:%s"
+                               % args.get("--artifact-server-port", "34567"), "time": now()},
+                              separators=(",", ":")))
+    if not jobs:
+        return "", "\n".join(err) + "\n" + NO_STAGES, 1
+
+    def depth(j, seen=()):
+        deps = [byid[n] for n in j.needs if n in byid and n not in seen]
+        return 1 + max(depth(d, seen + (j.id,)) for d in deps) if deps else 0
+
+    em = Emitter(dry, image)
+    labels = {}
+    for j in jobs:
+        for n, m in enumerate(j.matrix):
+            labels[(j.id, n)] = "%s/%s%s" % (j.workflow, j.name,
+                                             "-%d" % (n + 1) if len(j.matrix) > 1 else "")
+    widths = {}
+    for j in jobs:                      # act pads `job` to the longest name of the stage
+        for n in range(len(j.matrix)):
+            widths[depth(j)] = max(widths.get(depth(j), 0), len(labels[(j.id, n)]))
+    final = {}
+    out_lines = []
+    first_error = None
+    for stage in sorted({depth(j) for j in jobs}):
+        streams = []
+        for j in [x for x in jobs if depth(x) == stage]:
+            if any(final.get(n) != "success" for n in j.needs if n in byid) and not dry:
+                final[j.id] = None          # act prints nothing for a job whose needs failed
+                continue
+            j.stderr_error = None
+            legs = list(enumerate(j.matrix))
+            bad = set(j.failing_legs if j.failing_legs is not None else range(len(legs)))
+            results = [j.result if (len(legs) == 1 or n in bad or j.result in (
+                "success", "skipped", "skipped-unsupported-runner")) else "success"
+                for n, _ in legs]
+            any_fail = any(r not in ("success", "skipped", "skipped-unsupported-runner")
+                           for r in results) and not dry
+            outcomes = []
+            for (n, m), r in zip(legs, results):
+                lines, oc = em.leg(j, labels[(j.id, n)].ljust(widths[stage]), m, r,
+                                   any_fail and len(legs) > 1)
+                streams.append(lines)
+                outcomes.append(oc)
+            if any(o == "failure" for o in outcomes):
+                final[j.id] = "failure"
+                first_error = first_error or j.stderr_error
+            elif outcomes and all(o == "success" for o in outcomes):
+                final[j.id] = "success"
+            else:
+                final[j.id] = None
+        if spec.get("interleave", True):
+            while any(streams):
+                for s in streams:
+                    if s:
+                        out_lines.append(s.pop(0))
+        else:
+            for s in streams:
+                out_lines += s
+    code = 1 if first_error else 0
+    if first_error:
+        err.append(first_error)
+    stdout = "".join(jline(d) + "\n" for d in out_lines)
+    return stdout, "\n".join(err) + "\n", code
+
+
+def list_table(args, workdir):
+    wfs = discover(workdir, args)
+    rows = []
+    ev = event_name(args)
+    for wf in wfs:
+        if ev is not None and ev not in wf["events"]:
+            continue
+        byid = {j["id"]: j for j in wf["jobs"]}
+        for j in wf["jobs"]:
+            rows.append((stage_of(j, byid), j["id"], j["name"], wf["name"], wf["file"],
+                         ",".join(wf["events"])))
+    rows.sort(key=lambda r: r[0])
+    table = [("Stage", "Job ID", "Job name", "Workflow name", "Workflow file", "Events")]
+    table += [tuple(str(c) for c in r) for r in rows]
+    widths = [max(len(r[c]) for r in table) for c in range(6)]
+    text = "".join("  ".join(c.ljust(w) for c, w in zip(r, widths)) + "\n" for r in table)
+    ids = [r[1] for r in rows]
+    if len(ids) != len(set(ids)):
+        text += ("\nDetected multiple jobs with the same job name, use `-W` to specify the "
+                 "path to the specific workflow.\n")
+    return text
+
+
+# ----------------------------------------------------------------------------
+# scenario selection
+# ----------------------------------------------------------------------------
+def cond(c, workdir):
+    if not c:
+        return True
+    ok = True
+    for key, val in c.items():
+        if key == "all":
+            r = all(cond(x, workdir) for x in val)
+        elif key == "any":
+            r = any(cond(x, workdir) for x in val)
+        elif key == "not":
+            r = not cond(val, workdir)
+        elif key in ("file_exists", "file_absent"):
+            paths = val if isinstance(val, list) else [val]
+            ex = [os.path.exists(os.path.join(workdir, p)) for p in paths]
+            r = all(ex) if key == "file_exists" else not any(ex)
+        elif key in ("file_contains", "file_not_contains"):
+            items = val if isinstance(val, list) else [val]
+            hits = []
+            for it in items:
+                try:
+                    body = open(os.path.join(workdir, it["path"]), encoding="utf-8",
+                                errors="replace").read()
+                    hits.append(it["text"] in body)
+                except OSError:
+                    hits.append(False)
+            r = all(hits) if key == "file_contains" else not any(hits)
+        else:
+            usage_error("act stand-in: unknown condition %r in rules file" % key)
+        ok = ok and r
+    return ok
+
+
+def choose(workdir, args):
+    """-> (scenario, source). scenario is a name (str) or a spec (dict)."""
+    job = args.get("--job")
+    rules_path = os.environ.get("ACT_STANDIN_RULES")
+    if rules_path:
+        try:
+            doc = json.load(open(rules_path, encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            usage_error("act stand-in: cannot read rules file %s: %s" % (rules_path, e))
+        rules = doc.get("rules", []) if isinstance(doc, dict) else doc
+        for n, rule in enumerate(rules):
+            if cond(rule.get("when"), workdir):
+                per = rule.get("per_job") or {}
+                if job and job in per:
+                    return per[job], "rules[%d].per_job[%s]" % (n, job)
+                if "scenario" in rule:
+                    return rule["scenario"], "rules[%d]" % n
+        if isinstance(doc, dict) and "default" in doc:
+            return doc["default"], "rules.default"
+    p = os.path.join(workdir, ".act-scenario.json")
+    if os.path.isfile(p):
+        try:
+            return json.load(open(p, encoding="utf-8")), ".act-scenario.json"
+        except ValueError as e:
+            usage_error("act stand-in: bad .act-scenario.json: %s" % e)
+    p = os.path.join(workdir, ".act-scenario")
+    if os.path.isfile(p):
+        name = open(p, encoding="utf-8").read().strip()
+        if name:
+            return name.splitlines()[0].strip(), ".act-scenario"
+    env = os.environ.get("ACT_STANDIN_SCENARIO", "").strip()
+    if env:
+        if env.startswith("{"):
+            try:
+                return json.loads(env), "env"
+            except ValueError as e:
+                usage_error("act stand-in: bad ACT_STANDIN_SCENARIO: %s" % e)
+        return env, "env"
+    return "pass", "default"
+
+
+BUILTIN = {
+    "auto-pass": {"discover": True, "default": "success"},
+    "auto-fail": {"discover": True, "default": "failure"},
+    "auto-docker-down": {"discover": True, "run_error": "docker-down"},
+    "auto-hang": {"discover": True, "default": "no-result", "sleep_seconds": 3600,
+                  "sleep_at": "end"},
+    "garbage": {"raw": {"stdout": "<<< this is not act output >>>\n\x00\x01 ☃ lorem ipsum\n"
+                                  "{\"half\": \"json\n[1, 2, 3]\n\"just a string\"\n",
+                        "stderr": "", "exit_code": 0}},
+    "garbage-exit-1": {"raw": {"stdout": "segfault-ish nonsense\n{{{{\n",
+                               "stderr": "panic: something unexpected\n", "exit_code": 1}},
+    "empty": {"raw": {"stdout": "", "stderr": "", "exit_code": 0}},
+}
+
+
+def fixtures_dir():
+    return os.environ.get("ACT_STANDIN_FIXTURES") or os.path.normpath(
+        os.path.join(HERE, "..", "fixtures", "act"))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def replay(name, args):
+    """Recorded fixture -> (stdout bytes, stderr bytes, exit code, label)."""
+    base = fixtures_dir()
+    d = os.path.join(base, name)
+    if not os.path.isfile(os.path.join(d, "stdout")):
+        usage_error("act stand-in: no such scenario %r (looked in %s; built-ins: %s)" % (
+            name, base, ", ".join(sorted(BUILTIN))))
+    job = args.get("--job")
+    recorded_argv = read(os.path.join(d, "argv")).decode().split("\n")
+    recorded_with_j = "-j" in recorded_argv or "--job" in recorded_argv
+    if job and not recorded_with_j:
+        dj = os.path.join(base, "%s-j-%s" % (name, job))
+        if os.path.isfile(os.path.join(dj, "stdout")):
+            d, name = dj, "%s-j-%s" % (name, job)
+        else:
+            return filter_job(d, name, job)
+    code = int(read(os.path.join(d, "exit_code")).strip() or b"0")
+    return read(os.path.join(d, "stdout")), read(os.path.join(d, "stderr")), code, name
+
+
+def filter_job(d, name, job):
+    """-j on a fixture recorded without -j: keep the job and its `needs`
+    (real act runs those too); unknown job -> act's 'no stages' error."""
+    wfs = [w for w in (parse_workflow(f) for f in sorted(
+        glob.glob(os.path.join(d, "workflow", "*.y*ml")))) if w]
+    keep = set()
+    for wf in wfs:
+        byid = {j["id"]: j for j in wf["jobs"]}
+        stack = [job] if job in byid else []
+        while stack:
+            x = stack.pop()
+            if x not in keep and x in byid:
+                keep.add(x)
+                stack += byid[x]["needs"]
+    err_in = read(os.path.join(d, "stderr")).decode("utf-8", "replace").splitlines(True)
+    head = [l for l in err_in if not l.startswith("Error:")]
+    if not keep:
+        return b"", ("".join(head) + NO_STAGES).encode(), 1, "%s[-j %s: no such job]" % (name, job)
+    out, failed = [], None
+    for raw in read(os.path.join(d, "stdout")).splitlines(True):
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("jobID") in keep:
+            out.append(raw)
+            if rec.get("jobResult") == "failure" and failed is None:
+                failed = rec.get("job", "").strip().split("/", 1)[-1]
+    if failed is not None:
+        head.append("Error: Job '%s' failed\n" % failed)
+    return b"".join(out), "".join(head).encode(), 1 if failed is not None else 0, \
+        "%s[-j %s filtered]" % (name, job)
+
+
+# ----------------------------------------------------------------------------
+def head_sha(workdir):
+    try:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=workdir, timeout=10,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return r.stdout.decode().strip() or None if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def log_invocation(rec):
+    path = os.environ.get("ACT_STANDIN_LOG")
+    if not path:
+        return
+    data = (json.dumps(rec, sort_keys=True) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, data)          # one write on an O_APPEND fd, under an exclusive lock
+    finally:
+        os.close(fd)
+
+
+def emit(stdout, stderr):
+    try:
+        sys.stdout.buffer.write(stdout)
+        sys.stdout.buffer.flush()
+        sys.stderr.buffer.write(stderr)
+        sys.stderr.buffer.flush()
+    except BrokenPipeError:
+        pass
+
+
+def main():
+    args = parse_args(sys.argv[1:])
+    workdir = os.path.abspath(args.get("--directory", "."))
+    rec = {"ts": now(), "epoch": time.time(), "pid": os.getpid(), "argv": sys.argv[1:],
+           "cwd": os.getcwd(), "workdir": workdir, "event": event_name(args),
+           "job": args.get("--job"), "head": None, "scenario": None, "source": None}
+
+    if args.on("--version"):
+        rec["kind"] = "version"
+        log_invocation(rec)
+        sys.stdout.write("act version %s\n" % os.environ.get("ACT_STANDIN_VERSION",
+                                                             DEFAULT_VERSION))
+        return 0
+    rec["head"] = head_sha(workdir)
+    if args.on("--list"):
+        rec["kind"] = "list"
+        log_invocation(rec)
+        sys.stdout.write(list_table(args, workdir))
+        return 0
+    if args.on("--validate"):
+        rec["kind"] = "validate"
+        log_invocation(rec)
+        return 0
+
+    rec["kind"] = "dryrun" if args.on("--dryrun") else "run"
+    scenario, source = choose(workdir, args)
+    rec["source"] = source
+    label = scenario if isinstance(scenario, str) else scenario.get("scenario") or "<synthetic>"
+    spec = {}
+    if isinstance(scenario, str) and scenario in BUILTIN:
+        spec = dict(BUILTIN[scenario])
+    elif isinstance(scenario, dict):
+        spec = dict(scenario)
+    if os.environ.get("ACT_STANDIN_DOCKER_DOWN") and "raw" not in spec:
+        spec = dict(spec, scenario=None)
+        spec["run_error"] = "docker-down"
+        label += "+docker-down"
+
+    if "raw" in spec:
+        raw = spec["raw"]
+        stdout = raw.get("stdout", "").encode("utf-8", "surrogatepass")
+        stderr = raw.get("stderr", "").encode("utf-8", "surrogatepass")
+        code = raw.get("exit_code", 0)
+    elif isinstance(scenario, str) and not spec:
+        stdout, stderr, code, label = replay(scenario, args)
+    elif spec.get("scenario"):
+        stdout, stderr, code, label = replay(spec["scenario"], args)
+    else:
+        so, se, code = synth(spec, args, workdir)
+        stdout, stderr = so.encode(), se.encode()
+    if "exit_code" in spec:
+        code = spec["exit_code"]
+    rec["scenario"] = label
+    rec["exit_code"] = code
+
+    sleep_s = float(os.environ.get("ACT_STANDIN_SLEEP") or spec.get("sleep_seconds") or 0)
+    sleep_at = os.environ.get("ACT_STANDIN_SLEEP_AT") or spec.get("sleep_at") or "start"
+    rec["sleep_seconds"] = sleep_s
+    log_invocation(rec)               # logged before any sleep: a killed run is still counted
+
+    if spec.get("on_sigterm") == "cancel" or os.environ.get("ACT_STANDIN_ON_SIGTERM") == "cancel":
+        def cancel(signum, frame):    # what real act does on SIGTERM: report and exit 1
+            try:
+                sys.stderr.write("Error: context canceled\n")
+                sys.stderr.flush()
+            finally:
+                os._exit(1)
+        signal.signal(signal.SIGTERM, cancel)
+    # default SIGTERM/SIGINT disposition otherwise: the process dies at once
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+    if sleep_s and sleep_at == "mid":
+        lines = stdout.splitlines(True)
+        half = len(lines) // 2
+        emit(b"".join(lines[:half]), b"")
+        time.sleep(sleep_s)
+        emit(b"".join(lines[half:]), stderr)
+    elif sleep_s and sleep_at == "end":
+        emit(stdout, b"")
+        time.sleep(sleep_s)
+        emit(b"", stderr)
+    else:
+        if sleep_s:
+            time.sleep(sleep_s)
+        emit(stdout, stderr)
+    return code
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        os._exit(141)

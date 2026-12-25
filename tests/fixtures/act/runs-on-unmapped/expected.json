@@ -1,0 +1,41 @@
+{
+  "scenario": "runs-on-unmapped",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:other-ubuntu": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "preflight",
+      "note": "ubuntu-22.04 is not in the -P map; act silently used its built-in default node:16-bullseye-slim and passed",
+      "from_output": {
+        "verdict": "green",
+        "reason": "passed"
+      }
+    },
+    "ci.yml:selfhosted": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "output",
+      "note": "one skip line per label"
+    },
+    "ci.yml:expr": {
+      "verdict": "unknown",
+      "reason": "unsupported-runner",
+      "decided_by": "output",
+      "note": "matrix leg macos-latest skipped, leg ubuntu-latest succeeded; a job is only green when no leg was skipped"
+    }
+  }
+}

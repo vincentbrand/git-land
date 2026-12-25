@@ -1,0 +1,2 @@
+#cwd=detached linked worktree
+#dirty=untracked.txt, ignored.txt, modified tracked.txt

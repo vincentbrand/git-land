@@ -1,0 +1,4 @@
+{"level":"info","msg":"Using docker host 'unix:///var/run/docker.sock', and daemon socket 'unix:///var/run/docker.sock'","time":"2026-12-24T13:19:00+01:00"}
+level=warning msg= ⚠ You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. ⚠ 
+
+Error: Error occurred running finally: Error occurred running finally: Error response from daemon: remove act-CollideSpike-slow-75441abb42e548bce0f6cabd9381c3a0ed362fdd6d6cc10d033e0f45f68981d5: volume is in use - [67cfc294be4790bb3f3ed61a73bf35c33e446c38a91c16ac5f05e65f3b6f86f8] (original error: <nil>) (original error: <nil>)

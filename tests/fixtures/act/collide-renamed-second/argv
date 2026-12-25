@@ -1,0 +1,9 @@
+act
+pull_request
+--json
+--rm
+--pull=false
+-P
+ubuntu-latest=node:22-trixie-slim
+-s
+GITHUB_TOKEN=

@@ -1,0 +1,36 @@
+{
+  "scenario": "multi-workflow",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "red",
+  "jobs": {
+    "ci.yml:build": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    },
+    "lint.yml:build": {
+      "verdict": "red",
+      "reason": "step-failed",
+      "decided_by": "output",
+      "failed_step": "Lint build"
+    },
+    "lint.yml:push-job": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  },
+  "note": "jobID 'build' exists in two workflows; tell them apart by the workflow name prefix of `job`"
+}

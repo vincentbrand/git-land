@@ -1,0 +1,29 @@
+{
+  "scenario": "multi-workflow-j-publish",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "publish",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "release.yml:publish": {
+      "verdict": "unknown",
+      "reason": "not-expected-for-event",
+      "decided_by": "preflight",
+      "note": "-j bypasses the event filter: release.yml only listens to push",
+      "from_output": {
+        "verdict": "green",
+        "reason": "passed"
+      }
+    }
+  }
+}

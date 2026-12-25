@@ -1,0 +1,16 @@
+name: Reusable
+on:
+  workflow_call:
+    inputs:
+      greeting:
+        type: string
+        required: true
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ inputs.greeting }} from reusable"
+  inner2:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "second inner job"

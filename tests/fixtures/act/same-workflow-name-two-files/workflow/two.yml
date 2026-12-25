@@ -1,0 +1,9 @@
+name: SameName
+on: [pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work in two
+        run: sleep 3; echo two; exit 1

@@ -1,0 +1,10 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  svc-bad-image:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: registry.invalid/spike/no-such-service:0
+    steps:
+      - run: echo "never"

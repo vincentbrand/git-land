@@ -1,0 +1,60 @@
+{
+  "scenario": "dryrun-mixed",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": true,
+    "event_payload": true
+  },
+  "run_reason": "dry-run",
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:lint": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:test": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:mac": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:deploy": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:skipped": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:after-test": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:after-lint": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    },
+    "ci.yml:docs": {
+      "verdict": "unknown",
+      "reason": "dry-run",
+      "decided_by": "run"
+    }
+  },
+  "note": "FALSE GREEN hazard: -n prints jobResult success for every job (also the failing ones), with \"dryrun\": true"
+}

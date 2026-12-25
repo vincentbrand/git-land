@@ -1,0 +1,5 @@
+{"level":"info","msg":"Using docker host 'unix:///var/run/docker.sock', and daemon socket 'unix:///var/run/docker.sock'","time":"2026-12-24T13:16:44+01:00"}
+level=warning msg= ⚠ You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. ⚠ 
+
+{"level":"info","msg":"Start server on http://HOSTIP:34731","time":"2026-12-24T13:16:44+01:00"}
+Error: failed to create container: 'Error response from daemon: Conflict. The container name "/act-SameName-build-cf71610f42c1eaa9d08c64432840b783999e98ba1bf709278d1c5a0d72560ba8" is already in use by container "bff1d36353da108aa7906ca48492cbee644ac7cea0be93437344d79be37085e1". You have to remove (or rename) that container to be able to reuse that name.'

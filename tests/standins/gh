@@ -1,0 +1,928 @@
+#!/bin/sh
+''':'
+# Polyglot header: sh finds a python3 (also on a PATH that holds nothing but
+# git, as some tests use) and re-runs this file with it.
+for py in python3 /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
+  if command -v "$py" >/dev/null 2>&1; then
+    exec "$py" "$0" "$@"
+  fi
+done
+echo "gh stand-in: python3 not found" >&2
+exit 127
+':'''
+# Scripted stand-in for the GitHub CLI `gh`, for the tests of git-land.
+#
+# It never touches the network. State lives in the directory named by the
+# environment variable GH_STANDIN_DIR:
+#
+#   script.json   written by the test: how this fake GitHub behaves
+#   state.json    pull requests, labels and counters (owned by the stand-in)
+#   calls.jsonl   one JSON object per invocation: argv, cwd, ts, pid
+#   lock          serialises concurrent invocations
+#
+# See tests/standins/README-gh.md for the script.json schema.
+#
+# Python 3.9, standard library only.
+
+import datetime
+import fcntl
+import fnmatch
+import json
+import os
+import subprocess
+import sys
+import time
+
+VERSION = "gh version 2.106.0 (stand-in for git-land tests)"
+ZERO_TIME = "0001-01-01T00:00:00Z"
+
+PR_FIELDS = [
+    "autoMergeRequest", "baseRefName", "body", "closed", "closedAt",
+    "createdAt", "headRefName", "headRefOid", "id", "isDraft", "labels",
+    "mergeCommit", "mergedAt", "number", "state", "title", "updatedAt", "url",
+]
+CHECK_FIELDS = [
+    "bucket", "completedAt", "description", "event", "link", "name",
+    "startedAt", "state", "workflow",
+]
+RUN_FIELDS = [
+    "attempt", "conclusion", "createdAt", "databaseId", "displayTitle",
+    "event", "headBranch", "headSha", "name", "number", "startedAt", "status",
+    "updatedAt", "url", "workflowDatabaseId", "workflowName",
+]
+
+# What real gh does with a check state (pkg/cmd/pr/checks/aggregate.go).
+BUCKETS = {
+    "SUCCESS": "pass",
+    "SKIPPED": "skipping",
+    "NEUTRAL": "skipping",
+    "ERROR": "fail",
+    "FAILURE": "fail",
+    "TIMED_OUT": "fail",
+    "ACTION_REQUIRED": "fail",
+    "STARTUP_FAILURE": "fail",
+    "CANCELLED": "cancel",
+}
+
+
+class GhError(Exception):
+    def __init__(self, message, code=1):
+        Exception.__init__(self, message)
+        self.message = message
+        self.code = code
+
+
+def now_iso():
+    return datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---- argument parsing ------------------------------------------------------
+
+COMMON = {
+    "-R": ("repo", "value"),
+    "--repo": ("repo", "value"),
+}
+
+
+def parse(args, spec):
+    """Parse `args` by `spec`: flag -> (dest, kind) with kind `value`,
+    `multi` or `bool`. Returns (options, positionals)."""
+    full = dict(COMMON)
+    full.update(spec)
+    opts = {}
+    positional = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            positional.extend(args[i:])
+            break
+        if not arg.startswith("-") or arg == "-":
+            positional.append(arg)
+            continue
+        name, eq, inline = arg.partition("=")
+        if name not in full:
+            raise GhError("unknown flag: %s" % name)
+        dest, kind = full[name]
+        if kind == "bool":
+            opts[dest] = (inline.lower() != "false") if eq else True
+            continue
+        if eq:
+            value = inline
+        else:
+            if i >= len(args):
+                raise GhError("flag needs an argument: %s" % name)
+            value = args[i]
+            i += 1
+        if kind == "multi":
+            opts.setdefault(dest, []).extend(
+                [part for part in value.split(",") if part]
+            )
+        else:
+            opts[dest] = value
+    return opts, positional
+
+
+JSON_FLAGS = {
+    "--json": ("json", "value"),
+    "-q": ("jq", "value"),
+    "--jq": ("jq", "value"),
+    "-t": ("template", "value"),
+    "--template": ("template", "value"),
+}
+
+
+def json_fields(opts, available):
+    if "jq" in opts or "template" in opts:
+        raise GhError("gh stand-in: --jq and --template are not supported")
+    if "json" not in opts:
+        return None
+    fields = [f for f in opts["json"].split(",") if f]
+    for field in fields:
+        if field not in available:
+            raise GhError(
+                'Unknown JSON field: "%s"\nAvailable fields:\n  %s'
+                % (field, "\n  ".join(available))
+            )
+    return fields
+
+
+# ---- the fake GitHub -------------------------------------------------------
+
+
+class World:
+    def __init__(self, directory):
+        self.dir = directory
+        self.script = self._read("script.json", {})
+        self.state = self._read("state.json", {})
+        self.state.setdefault("next_number", 1)
+        self.state.setdefault("prs", [])
+        self.state.setdefault("labels", {})
+        self.state.setdefault("counters", {})
+        for name in self.script.get("labels", []):
+            self.state["labels"].setdefault(name, {"color": "", "description": ""})
+
+    def _read(self, name, default):
+        path = os.path.join(self.dir, name)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except FileNotFoundError:
+            return default
+        except ValueError as err:
+            raise GhError("gh stand-in: %s is not valid JSON: %s" % (path, err), 2)
+
+    def save(self):
+        path = os.path.join(self.dir, "state.json")
+        tmp = path + ".tmp.%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(self.state, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+        os.replace(tmp, path)
+
+    # -- script lookups --
+
+    def repo(self):
+        return self.script.get("repo", "standin/repo")
+
+    def remote(self):
+        return self.script.get("remote")
+
+    def rule_for(self, head):
+        for rule in self.script.get("rules", []):
+            if fnmatch.fnmatchcase(head, rule.get("head", "*")):
+                return rule
+        return {}
+
+    def injected_failure(self, command, head):
+        """The first matching entry of script.fail that still has shots
+        left; consumes one shot."""
+        for index, entry in enumerate(self.script.get("fail", [])):
+            if entry.get("command") != command:
+                continue
+            pattern = entry.get("head")
+            if pattern is not None and (
+                head is None or not fnmatch.fnmatchcase(head, pattern)
+            ):
+                continue
+            key = "fail:%d" % index
+            used = self.state["counters"].get(key, 0)
+            times = entry.get("times")
+            if times is not None and used >= times:
+                continue
+            self.state["counters"][key] = used + 1
+            return entry
+        return None
+
+    # -- git in the bare remote --
+
+    def git(self, *args, check=True):
+        env = dict(os.environ)
+        for name in list(env):
+            if name.startswith("GIT_") and name != "GIT_EXEC_PATH":
+                del env[name]
+        env.update(
+            {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_AUTHOR_NAME": "gh stand-in",
+                "GIT_AUTHOR_EMAIL": "gh-standin@example.invalid",
+                "GIT_COMMITTER_NAME": "gh stand-in",
+                "GIT_COMMITTER_EMAIL": "gh-standin@example.invalid",
+                "LC_ALL": "C",
+            }
+        )
+        result = subprocess.run(
+            ["git", "--git-dir", self.remote()] + list(args),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
+        if check and result.returncode != 0:
+            raise GhError(
+                "gh stand-in: git %s failed in %s: %s"
+                % (" ".join(args), self.remote(), result.stderr.strip()),
+                2,
+            )
+        return result
+
+    def remote_sha(self, branch):
+        if not self.remote():
+            return None
+        result = self.git(
+            "rev-parse", "--verify", "--quiet", "refs/heads/%s^{commit}" % branch,
+            check=False,
+        )
+        sha = result.stdout.strip()
+        return sha if result.returncode == 0 and sha else None
+
+    # -- pull requests --
+
+    def find_pr(self, selector):
+        """By number, URL or head branch (an open one first, else the
+        newest), like `gh pr view`."""
+        text = str(selector)
+        if "/pull/" in text:
+            text = text.rsplit("/pull/", 1)[1].strip("/")
+        if text.lstrip("#").isdigit():
+            number = int(text.lstrip("#"))
+            for pr in self.state["prs"]:
+                if pr["number"] == number:
+                    return pr
+            raise GhError(
+                "GraphQL: Could not resolve to a PullRequest with the number of %d. (repository.pullRequest)"
+                % number
+            )
+        matches = [pr for pr in self.state["prs"] if pr["head"] == text]
+        if not matches:
+            raise GhError('no pull requests found for branch "%s"' % text)
+        open_ones = [pr for pr in matches if pr["state"] == "OPEN"]
+        return (open_ones or matches)[-1]
+
+    def refresh(self, pr):
+        """Keep headRefOid in step with the bare remote while the PR is
+        open, as GitHub does when the head branch moves."""
+        if pr["state"] == "OPEN":
+            sha = self.remote_sha(pr["head"])
+            if sha:
+                pr["headRefOid"] = sha
+
+    def current_checks(self, pr, advance):
+        """The scripted check runs of the poll this PR is at. With
+        `advance`, the next call sees the next poll; the last one repeats."""
+        rule = self.rule_for(pr["head"])
+        polls = rule.get("checks", self.script.get("checks", []))
+        if not polls:
+            return []
+        seen = pr.get("polls", 0)
+        if advance:
+            index = min(seen, len(polls) - 1)
+            pr["polls"] = seen + 1
+        else:
+            index = min(max(seen - 1, 0), len(polls) - 1)
+        return [normal_check(entry, self.repo()) for entry in as_entries(polls[index])]
+
+    def maybe_auto_merge(self, pr):
+        if pr["state"] != "OPEN" or not pr.get("auto_merge"):
+            return
+        if pr.get("polls", 0) == 0:
+            return
+        if rollup(self.current_checks(pr, False)) == "pass":
+            self.do_merge(pr, pr.get("auto_delete_branch", False), None)
+
+    def do_merge(self, pr, delete_branch, match_head):
+        base, head = pr["base"], pr["head"]
+        commit = None
+        if self.remote():
+            base_sha = self.remote_sha(base)
+            head_sha = self.remote_sha(head)
+            if not base_sha or not head_sha:
+                raise GhError(
+                    "GraphQL: Pull Request is not mergeable (mergePullRequest)"
+                )
+            if match_head and match_head != head_sha:
+                raise GhError(
+                    "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)"
+                )
+            tree = self.git("merge-tree", "--write-tree", base_sha, head_sha, check=False)
+            if tree.returncode != 0:
+                raise GhError(
+                    "X Pull request %s#%d is not mergeable: the merge commit cannot be cleanly created."
+                    % (self.repo(), pr["number"])
+                )
+            message = "Merge pull request #%d from %s/%s\n\n%s\n" % (
+                pr["number"], self.repo().split("/")[0], head, pr["title"],
+            )
+            commit = self.git(
+                "commit-tree", tree.stdout.split("\n")[0].strip(),
+                "-p", base_sha, "-p", head_sha, "-m", message,
+            ).stdout.strip()
+            self.git("update-ref", "refs/heads/%s" % base, commit, base_sha)
+            pr["headRefOid"] = head_sha
+            if delete_branch:
+                self.git("update-ref", "-d", "refs/heads/%s" % head)
+        elif match_head and pr.get("headRefOid") and match_head != pr["headRefOid"]:
+            raise GhError(
+                "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)"
+            )
+        pr["state"] = "MERGED"
+        pr["mergedAt"] = now_iso()
+        pr["closedAt"] = pr["mergedAt"]
+        pr["updatedAt"] = pr["mergedAt"]
+        pr["mergeCommit"] = commit
+        pr["auto_merge"] = False
+        pr["branch_deleted"] = bool(delete_branch)
+
+
+def as_entries(poll):
+    """A poll is a list of check objects, or a map name -> state."""
+    if isinstance(poll, dict):
+        return [{"name": name, "state": state} for name, state in poll.items()]
+    return list(poll)
+
+
+def normal_check(entry, repo):
+    if isinstance(entry, str):
+        entry = {"name": entry, "state": "SUCCESS"}
+    state = str(entry.get("state", "SUCCESS")).upper()
+    bucket = entry.get("bucket", BUCKETS.get(state, "pending"))
+    started = entry.get("startedAt", "2026-01-01T00:00:00Z")
+    done = bucket != "pending"
+    if "completedAt" in entry:
+        completed = entry["completedAt"]
+    elif done:
+        begin = datetime.datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ")
+        end = begin + datetime.timedelta(seconds=int(entry.get("seconds", 60)))
+        completed = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+    else:
+        completed = ZERO_TIME
+    return {
+        "bucket": bucket,
+        "completedAt": completed,
+        "description": entry.get("description", ""),
+        "event": entry.get("event", "pull_request"),
+        "link": entry.get(
+            "link", "https://github.com/%s/actions/runs/1/job/1" % repo
+        ),
+        "name": entry["name"],
+        "startedAt": started,
+        "state": state,
+        "workflow": entry.get("workflow", "ci"),
+    }
+
+
+def rollup(checks):
+    """none | fail | pending | pass, the way `gh pr checks` picks its exit
+    code."""
+    if not checks:
+        return "none"
+    buckets = [check["bucket"] for check in checks]
+    if "fail" in buckets or "cancel" in buckets:
+        return "fail"
+    if "pending" in buckets:
+        return "pending"
+    return "pass"
+
+
+def pr_view(pr, fields):
+    values = {
+        "autoMergeRequest": {"mergeMethod": "MERGE"} if pr.get("auto_merge") else None,
+        "baseRefName": pr["base"],
+        "body": pr["body"],
+        "closed": pr["state"] != "OPEN",
+        "closedAt": pr.get("closedAt"),
+        "createdAt": pr["createdAt"],
+        "headRefName": pr["head"],
+        "headRefOid": pr.get("headRefOid") or "",
+        "id": "PR_standin_%d" % pr["number"],
+        "isDraft": bool(pr.get("draft")),
+        "labels": [{"name": name} for name in pr["labels"]],
+        "mergeCommit": {"oid": pr["mergeCommit"]} if pr.get("mergeCommit") else None,
+        "mergedAt": pr.get("mergedAt"),
+        "number": pr["number"],
+        "state": pr["state"],
+        "title": pr["title"],
+        "updatedAt": pr.get("updatedAt", pr["createdAt"]),
+        "url": pr["url"],
+    }
+    return dict((field, values[field]) for field in fields)
+
+
+def out_json(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+
+
+def read_body(opts):
+    if "body_file" in opts:
+        if opts["body_file"] == "-":
+            return sys.stdin.read()
+        with open(opts["body_file"], "r", encoding="utf-8") as handle:
+            return handle.read()
+    return opts.get("body")
+
+
+# ---- commands --------------------------------------------------------------
+
+
+def cmd_auth_status(world, args):
+    parse(args, {
+        "-a": ("active", "bool"), "--active": ("active", "bool"),
+        "-h": ("hostname", "value"), "--hostname": ("hostname", "value"),
+        "--no-refresh": ("no_refresh", "bool"),
+    })
+    auth = world.script.get("auth", {})
+    if not auth.get("ok", True):
+        raise GhError(
+            auth.get(
+                "message",
+                "You are not logged into any GitHub hosts. To log in, run: gh auth login",
+            )
+        )
+    sys.stdout.write(
+        "github.com\n"
+        "  ✓ Logged in to github.com account %s (keyring)\n"
+        "  - Active account: true\n"
+        "  - Git operations protocol: https\n"
+        "  - Token: gho_************************************\n"
+        "  - Token scopes: 'repo', 'workflow'\n" % auth.get("user", "land-bot")
+    )
+
+
+def cmd_auth_token(world, args):
+    parse(args, {"-h": ("hostname", "value"), "--hostname": ("hostname", "value")})
+    if not world.script.get("auth", {}).get("ok", True):
+        raise GhError("no oauth token found for github.com")
+    sys.stdout.write("gho_standin0000000000000000000000000000\n")
+
+
+def require_auth(world):
+    if not world.script.get("auth", {}).get("ok", True):
+        raise GhError(
+            "To get started with GitHub CLI, please run:  gh auth login\n"
+            "Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.",
+            4,
+        )
+
+
+def cmd_pr_create(world, args):
+    opts, positional = parse(args, {
+        "-B": ("base", "value"), "--base": ("base", "value"),
+        "-H": ("head", "value"), "--head": ("head", "value"),
+        "-t": ("title", "value"), "--title": ("title", "value"),
+        "-b": ("body", "value"), "--body": ("body", "value"),
+        "-F": ("body_file", "value"), "--body-file": ("body_file", "value"),
+        "-l": ("labels", "multi"), "--label": ("labels", "multi"),
+        "-d": ("draft", "bool"), "--draft": ("draft", "bool"),
+    })
+    if positional:
+        raise GhError("unknown argument %s" % json.dumps(positional[0]))
+    body = read_body(opts)
+    for needed in ("head", "base", "title"):
+        if needed not in opts:
+            raise GhError(
+                "gh stand-in: pr create needs --%s (the client always passes it)" % needed
+            )
+    if body is None:
+        raise GhError("must provide `--title` and `--body` (or `--fill` or `fill-first` or `--fillverbose`) when not running interactively")
+    head, base = opts["head"], opts["base"]
+
+    failure = world.injected_failure("pr create", head)
+    if failure and not failure.get("after_effect"):
+        raise GhError(failure.get("stderr", "pull request create failed: injected failure"),
+                      failure.get("exit", 1))
+
+    for pr in world.state["prs"]:
+        if pr["head"] == head and pr["base"] == base and pr["state"] == "OPEN":
+            raise GhError(
+                'a pull request for branch "%s" into branch "%s" already exists:\n%s'
+                % (head, base, pr["url"])
+            )
+    labels = opts.get("labels", [])
+    for label in labels:
+        if label not in world.state["labels"]:
+            raise GhError("could not add label: '%s' not found" % label)
+    head_sha = None
+    if world.remote():
+        head_sha = world.remote_sha(head)
+        if not head_sha:
+            raise GhError(
+                "pull request create failed: GraphQL: Head sha can't be blank, Base sha can't be blank, "
+                "No commits between %s and %s, Head ref must be a branch (createPullRequest)"
+                % (base, head)
+            )
+        if not world.remote_sha(base):
+            raise GhError(
+                "pull request create failed: GraphQL: Base ref must be a branch (createPullRequest)"
+            )
+    number = world.state["next_number"]
+    world.state["next_number"] = number + 1
+    stamp = now_iso()
+    pr = {
+        "number": number,
+        "head": head,
+        "base": base,
+        "title": opts["title"],
+        "body": body,
+        "labels": list(labels),
+        "state": "OPEN",
+        "url": "https://github.com/%s/pull/%d" % (world.repo(), number),
+        "headRefOid": head_sha,
+        "createdAt": stamp,
+        "updatedAt": stamp,
+        "draft": bool(opts.get("draft")),
+        "polls": 0,
+    }
+    world.state["prs"].append(pr)
+    if failure:
+        # The PR exists on "GitHub" but the caller never learns its URL:
+        # what a dropped connection or a crash looks like.
+        world.save()
+        raise GhError(failure.get("stderr", "pull request create failed: injected failure"),
+                      failure.get("exit", 1))
+    sys.stdout.write(pr["url"] + "\n")
+
+
+def cmd_pr_view(world, args):
+    spec = dict(JSON_FLAGS)
+    spec.update({"-c": ("comments", "bool"), "--comments": ("comments", "bool")})
+    opts, positional = parse(args, spec)
+    if len(positional) != 1:
+        raise GhError("gh stand-in: pr view needs exactly one <number> | <url> | <branch>")
+    pr = world.find_pr(positional[0])
+    world.refresh(pr)
+    world.maybe_auto_merge(pr)
+    fields = json_fields(opts, PR_FIELDS)
+    if fields is None:
+        sys.stdout.write(
+            "title:\t%s\nstate:\t%s\nnumber:\t%d\nurl:\t%s\n--\n%s\n"
+            % (pr["title"], pr["state"], pr["number"], pr["url"], pr["body"])
+        )
+    else:
+        out_json(pr_view(pr, fields))
+
+
+def cmd_pr_list(world, args):
+    spec = dict(JSON_FLAGS)
+    spec.update({
+        "-H": ("head", "value"), "--head": ("head", "value"),
+        "-B": ("base", "value"), "--base": ("base", "value"),
+        "-s": ("state", "value"), "--state": ("state", "value"),
+        "-l": ("labels", "multi"), "--label": ("labels", "multi"),
+        "-L": ("limit", "value"), "--limit": ("limit", "value"),
+    })
+    opts, positional = parse(args, spec)
+    if positional:
+        raise GhError("unknown argument %s" % json.dumps(positional[0]))
+    state = opts.get("state", "open").lower()
+    if state not in ("open", "closed", "merged", "all"):
+        raise GhError('invalid argument "%s" for "-s, --state" flag: valid values are {open|closed|merged|all}' % state)
+    try:
+        limit = int(opts.get("limit", "30"))
+    except ValueError:
+        raise GhError('invalid argument "%s" for "-L, --limit" flag' % opts["limit"])
+    if limit < 1:
+        raise GhError("invalid value for --limit: %d" % limit)
+    found = []
+    for pr in reversed(world.state["prs"]):
+        world.refresh(pr)
+        world.maybe_auto_merge(pr)
+        if state != "all" and pr["state"].lower() != state:
+            continue
+        if "head" in opts and pr["head"] != opts["head"]:
+            continue
+        if "base" in opts and pr["base"] != opts["base"]:
+            continue
+        if any(label not in pr["labels"] for label in opts.get("labels", [])):
+            continue
+        found.append(pr)
+    found = found[:limit]
+    fields = json_fields(opts, PR_FIELDS)
+    if fields is None:
+        for pr in found:
+            sys.stdout.write(
+                "%d\t%s\t%s\t%s\n" % (pr["number"], pr["title"], pr["head"], pr["state"])
+            )
+    else:
+        out_json([pr_view(pr, fields) for pr in found])
+
+
+def cmd_pr_checks(world, args):
+    spec = dict(JSON_FLAGS)
+    spec.update({"--required": ("required", "bool"), "--watch": ("watch", "bool")})
+    opts, positional = parse(args, spec)
+    if opts.get("watch"):
+        raise GhError("gh stand-in: --watch is not supported")
+    if len(positional) != 1:
+        raise GhError("gh stand-in: pr checks needs exactly one <number> | <url> | <branch>")
+    pr = world.find_pr(positional[0])
+    failure = world.injected_failure("pr checks", pr["head"])
+    if failure:
+        raise GhError(failure.get("stderr", "injected failure"), failure.get("exit", 1))
+    fields = json_fields(opts, CHECK_FIELDS)
+    checks = world.current_checks(pr, True)
+    world.maybe_auto_merge(pr)
+    if not checks:
+        raise GhError("no checks reported on the '%s' branch" % pr["head"])
+    if fields is None:
+        for check in checks:
+            sys.stdout.write(
+                "%s\t%s\t0\t%s\t%s\n"
+                % (check["name"], check["bucket"], check["link"], check["description"])
+            )
+    else:
+        out_json([dict((f, check[f]) for f in fields) for check in checks])
+    verdict = rollup(checks)
+    if verdict == "fail":
+        raise GhError(None, 1)
+    if verdict == "pending":
+        raise GhError(None, 8)
+
+
+def cmd_pr_merge(world, args):
+    opts, positional = parse(args, {
+        "-m": ("merge", "bool"), "--merge": ("merge", "bool"),
+        "-s": ("squash", "bool"), "--squash": ("squash", "bool"),
+        "-r": ("rebase", "bool"), "--rebase": ("rebase", "bool"),
+        "--auto": ("auto", "bool"),
+        "--admin": ("admin", "bool"),
+        "-d": ("delete_branch", "bool"), "--delete-branch": ("delete_branch", "bool"),
+        "--match-head-commit": ("match_head", "value"),
+        "-t": ("subject", "value"), "--subject": ("subject", "value"),
+        "-b": ("body", "value"), "--body": ("body", "value"),
+    })
+    if len(positional) != 1:
+        raise GhError("gh stand-in: pr merge needs exactly one <number> | <url> | <branch>")
+    if opts.get("squash") or opts.get("rebase"):
+        raise GhError("gh stand-in: only --merge is emulated (git-land merges with a merge commit)")
+    if not opts.get("merge"):
+        raise GhError("--merge, --rebase, or --squash required when not running interactively")
+    pr = world.find_pr(positional[0])
+    world.refresh(pr)
+    label = "%s#%d" % (world.repo(), pr["number"])
+    if pr["state"] == "MERGED":
+        sys.stderr.write("! Pull request %s was already merged\n" % label)
+        return
+    if pr["state"] == "CLOSED":
+        raise GhError("X Pull request %s is closed and cannot be merged" % label)
+    failure = world.injected_failure("pr merge", pr["head"])
+    if failure:
+        raise GhError(failure.get("stderr", "injected failure"), failure.get("exit", 1))
+    rule = world.rule_for(pr["head"]).get("merge", {})
+    if rule.get("error"):
+        raise GhError(rule["error"], rule.get("exit", 1))
+    state = rollup(world.current_checks(pr, False)) if pr.get("polls", 0) else "none"
+    green = state == "pass"
+    if opts.get("auto") and not green:
+        if not rule.get("require_green", True):
+            # Real GitHub refuses auto-merge when nothing is required.
+            raise GhError(
+                "GraphQL: Pull request Protected branch rules not configured for this branch (enablePullRequestAutoMerge)"
+            )
+        pr["auto_merge"] = True
+        pr["auto_delete_branch"] = bool(opts.get("delete_branch"))
+        pr["auto_match_head"] = opts.get("match_head")
+        sys.stderr.write(
+            "✓ Pull request %s will be automatically merged when all requirements are met\n" % label
+        )
+        return
+    if rule.get("require_green") and not green and not opts.get("admin"):
+        raise GhError(
+            "X Pull request %s is not mergeable: the base branch policy prohibits the merge.\n"
+            "To have the pull request merged after all the requirements have been met, add the `--auto` flag."
+            % label
+        )
+    world.do_merge(pr, bool(opts.get("delete_branch")), opts.get("match_head"))
+    sys.stderr.write("✓ Merged pull request %s (%s)\n" % (label, pr["title"]))
+    if opts.get("delete_branch"):
+        sys.stderr.write("✓ Deleted remote branch %s\n" % pr["head"])
+
+
+def cmd_pr_edit(world, args):
+    opts, positional = parse(args, {
+        "--add-label": ("add_labels", "multi"),
+        "--remove-label": ("remove_labels", "multi"),
+        "-t": ("title", "value"), "--title": ("title", "value"),
+        "-b": ("body", "value"), "--body": ("body", "value"),
+        "-F": ("body_file", "value"), "--body-file": ("body_file", "value"),
+        "-B": ("base", "value"), "--base": ("base", "value"),
+    })
+    if len(positional) != 1:
+        raise GhError("gh stand-in: pr edit needs exactly one <number> | <url> | <branch>")
+    pr = world.find_pr(positional[0])
+    for label in opts.get("add_labels", []):
+        if label not in world.state["labels"]:
+            raise GhError("failed to update %s: '%s' not found" % (pr["url"], label))
+    for label in opts.get("add_labels", []):
+        if label not in pr["labels"]:
+            pr["labels"].append(label)
+    for label in opts.get("remove_labels", []):
+        if label in pr["labels"]:
+            pr["labels"].remove(label)
+    if "title" in opts:
+        pr["title"] = opts["title"]
+    body = read_body(opts)
+    if body is not None:
+        pr["body"] = body
+    if "base" in opts:
+        pr["base"] = opts["base"]
+    pr["updatedAt"] = now_iso()
+    sys.stdout.write(pr["url"] + "\n")
+
+
+def cmd_pr_close(world, args):
+    opts, positional = parse(args, {
+        "-c": ("comment", "value"), "--comment": ("comment", "value"),
+        "-d": ("delete_branch", "bool"), "--delete-branch": ("delete_branch", "bool"),
+    })
+    if len(positional) != 1:
+        raise GhError("gh stand-in: pr close needs exactly one <number> | <url> | <branch>")
+    pr = world.find_pr(positional[0])
+    label = "%s#%d" % (world.repo(), pr["number"])
+    if pr["state"] == "MERGED":
+        raise GhError("X Pull request %s (%s) can't be closed because it was already merged" % (label, pr["title"]))
+    if pr["state"] == "CLOSED":
+        sys.stderr.write("! Pull request %s (%s) is already closed\n" % (label, pr["title"]))
+        return
+    pr["state"] = "CLOSED"
+    pr["closedAt"] = now_iso()
+    pr["updatedAt"] = pr["closedAt"]
+    pr["auto_merge"] = False
+    if "comment" in opts:
+        pr.setdefault("comments", []).append(opts["comment"])
+    if opts.get("delete_branch"):
+        pr["branch_deleted"] = True
+        if world.remote() and world.remote_sha(pr["head"]):
+            world.git("update-ref", "-d", "refs/heads/%s" % pr["head"])
+    sys.stderr.write("✓ Closed pull request %s (%s)\n" % (label, pr["title"]))
+
+
+def cmd_label_create(world, args):
+    opts, positional = parse(args, {
+        "-c": ("color", "value"), "--color": ("color", "value"),
+        "-d": ("description", "value"), "--description": ("description", "value"),
+        "-f": ("force", "bool"), "--force": ("force", "bool"),
+    })
+    if len(positional) != 1:
+        raise GhError("cannot create label: name argument required")
+    name = positional[0]
+    failure = world.injected_failure("label create", None)
+    if failure:
+        raise GhError(failure.get("stderr", "injected failure"), failure.get("exit", 1))
+    if name in world.state["labels"] and not opts.get("force"):
+        raise GhError(
+            'label with name "%s" already exists; use `--force` to update its color and description'
+            % name
+        )
+    world.state["labels"][name] = {
+        "color": opts.get("color", "").lstrip("#"),
+        "description": opts.get("description", ""),
+    }
+
+
+def cmd_run_list(world, args):
+    spec = dict(JSON_FLAGS)
+    spec.update({
+        "-b": ("branch", "value"), "--branch": ("branch", "value"),
+        "-c": ("commit", "value"), "--commit": ("commit", "value"),
+        "-e": ("event", "value"), "--event": ("event", "value"),
+        "-s": ("status", "value"), "--status": ("status", "value"),
+        "-w": ("workflow", "value"), "--workflow": ("workflow", "value"),
+        "-L": ("limit", "value"), "--limit": ("limit", "value"),
+    })
+    opts, _ = parse(args, spec)
+    runs = []
+    for index, run in enumerate(world.script.get("runs", [])):
+        entry = {
+            "attempt": 1, "conclusion": "success", "createdAt": "2026-01-01T00:00:00Z",
+            "databaseId": index + 1, "displayTitle": "run", "event": "pull_request",
+            "headBranch": "", "headSha": "", "name": "ci", "number": index + 1,
+            "startedAt": "2026-01-01T00:00:00Z", "status": "completed",
+            "updatedAt": "2026-01-01T00:01:00Z",
+            "url": "https://github.com/%s/actions/runs/%d" % (world.repo(), index + 1),
+            "workflowDatabaseId": 1, "workflowName": "ci",
+        }
+        entry.update(run)
+        if "branch" in opts and entry["headBranch"] != opts["branch"]:
+            continue
+        if "commit" in opts and entry["headSha"] != opts["commit"]:
+            continue
+        if "event" in opts and entry["event"] != opts["event"]:
+            continue
+        if "status" in opts and opts["status"] not in (entry["status"], entry["conclusion"]):
+            continue
+        if "workflow" in opts and entry["workflowName"] != opts["workflow"]:
+            continue
+        runs.append(entry)
+    runs = runs[: int(opts.get("limit", "20"))]
+    fields = json_fields(opts, RUN_FIELDS)
+    if fields is None:
+        for run in runs:
+            sys.stdout.write("%s\t%s\t%s\n" % (run["status"], run["conclusion"], run["displayTitle"]))
+    else:
+        out_json([dict((f, run[f]) for f in fields) for run in runs])
+
+
+COMMANDS = {
+    ("auth", "status"): cmd_auth_status,
+    ("auth", "token"): cmd_auth_token,
+    ("pr", "create"): cmd_pr_create,
+    ("pr", "view"): cmd_pr_view,
+    ("pr", "list"): cmd_pr_list,
+    ("pr", "checks"): cmd_pr_checks,
+    ("pr", "merge"): cmd_pr_merge,
+    ("pr", "edit"): cmd_pr_edit,
+    ("pr", "close"): cmd_pr_close,
+    ("label", "create"): cmd_label_create,
+    ("run", "list"): cmd_run_list,
+}
+
+
+def log_call(directory, argv):
+    entry = {"argv": argv, "cwd": os.getcwd(), "ts": time.time(), "pid": os.getpid()}
+    line = (json.dumps(entry) + "\n").encode("utf-8")
+    fd = os.open(
+        os.path.join(directory, "calls.jsonl"),
+        os.O_WRONLY | os.O_APPEND | os.O_CREAT,
+        0o644,
+    )
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
+def main(argv):
+    directory = os.environ.get("GH_STANDIN_DIR")
+    if argv in (["--version"], ["version"]):
+        # Works without a state directory, like a tool probe expects.
+        if directory and os.path.isdir(directory):
+            log_call(directory, argv)
+        sys.stdout.write(VERSION + "\nhttps://github.com/cli/cli/releases/tag/v2.106.0\n")
+        return 0
+    if not directory:
+        sys.stderr.write("gh stand-in: GH_STANDIN_DIR is not set\n")
+        return 2
+    os.makedirs(directory, exist_ok=True)
+    lock = open(os.path.join(directory, "lock"), "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        log_call(directory, argv)
+        # Global flags may come before the command words.
+        words = list(argv)
+        prefix = []
+        while words and words[0] in ("-R", "--repo") and len(words) >= 2:
+            prefix.extend(words[:2])
+            words = words[2:]
+        key = tuple(words[:2])
+        handler = COMMANDS.get(key)
+        code = 0
+        world = None
+        try:
+            if handler is None:
+                raise GhError(
+                    'gh stand-in: unsupported command "%s"; supported: %s'
+                    % (" ".join(words[:2]), ", ".join(" ".join(k) for k in sorted(COMMANDS))),
+                    2,
+                )
+            world = World(directory)
+            if key[0] != "auth":
+                require_auth(world)
+            handler(world, prefix + words[2:])
+        except GhError as err:
+            if err.message:
+                sys.stderr.write(err.message + "\n")
+            code = err.code
+        if world is not None:
+            world.save()
+        return code
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

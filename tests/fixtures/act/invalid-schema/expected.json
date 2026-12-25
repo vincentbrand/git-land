@@ -1,0 +1,30 @@
+{
+  "scenario": "invalid-schema",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": "workflow-invalid",
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:build": {
+      "verdict": "unknown",
+      "reason": "workflow-invalid",
+      "decided_by": "run"
+    },
+    "ci.yml:needs-ghost": {
+      "verdict": "unknown",
+      "reason": "workflow-invalid",
+      "decided_by": "run"
+    }
+  },
+  "note": "parses as YAML, fails act's schema check"
+}

@@ -1,0 +1,10 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  hang:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Before
+        run: echo "about to hang"
+      - name: Hang
+        run: sleep 600

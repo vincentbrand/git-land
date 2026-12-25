@@ -1,0 +1,11 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Before
+        run: echo "before"
+      - uses: this-org-does-not-exist-spike-0x7f/no-such-action@v1
+      - name: After
+        run: echo "after"

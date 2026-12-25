@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "_comment": "Classifier rule data for act's --json output, from the spike against act 0.2.89 (docs/act-findings.md). Substring matches, first match wins, anything unmatched is unknown. Changing this file changes the cache key of every stored result.",
+  "stderr_fatal": [
+    {"contains": "", "reason": "act-fatal"}
+  ],
+  "stderr_errors": [
+    {"starts_with": "Error: workflow is not valid.", "reason": "workflow-invalid"},
+    {"starts_with": "Error: Could not find any stages to run", "reason": "no-jobs-for-event"}
+  ],
+  "skip_marker": "Skipping unsupported platform",
+  "continue_marker": "Failed but continue next step",
+  "job_skip_prefix": "Skipping job '",
+  "demote_step_failure": [
+    {"contains": "Unable to get the ACTIONS_RUNTIME_TOKEN env variable", "reason": "act-limitation"},
+    {"contains": "Failed to CreateArtifact", "reason": "act-limitation"},
+    {"contains": "fatal: not a git repository", "reason": "act-limitation"},
+    {"contains": "exitcode '137'", "reason": "container-killed"},
+    {"contains": "context deadline exceeded", "reason": "step-timeout"},
+    {"contains": "context canceled", "reason": "cancelled"}
+  ],
+  "setup_failure": [
+    {"contains": "failed to connect to the docker API", "reason": "infra-docker-unavailable"},
+    {"contains": "Cannot connect to the Docker daemon", "reason": "infra-docker-unavailable"},
+    {"contains": "pull access denied", "reason": "infra-image-pull-failed"},
+    {"contains": "failed to resolve reference", "reason": "infra-image-pull-failed"},
+    {"contains": "manifest unknown", "reason": "infra-image-pull-failed"},
+    {"contains": "Conflict. The container name", "reason": "infra-container-conflict"},
+    {"contains": "no space left on device", "reason": "infra-setup-failed"},
+    {"contains": "", "reason": "infra-setup-failed"}
+  ],
+  "pre_stage_failure": [
+    {"contains": "", "reason": "action-download-failed"}
+  ]
+}

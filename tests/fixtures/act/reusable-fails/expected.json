@@ -1,0 +1,31 @@
+{
+  "scenario": "reusable-fails",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "red",
+  "jobs": {
+    "caller.yml:call": {
+      "verdict": "red",
+      "reason": "step-failed",
+      "decided_by": "output",
+      "failed_step": "Inner tests",
+      "note": "inner failed; inner-mac was skipped (unsupported runner)"
+    },
+    "caller.yml:after": {
+      "verdict": "unknown",
+      "reason": "upstream-not-green",
+      "decided_by": "output"
+    }
+  }
+}

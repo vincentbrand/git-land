@@ -1,0 +1,30 @@
+{
+  "scenario": "secret-missing-fails",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:deploy": {
+      "verdict": "unknown",
+      "reason": "missing-secret",
+      "decided_by": "preflight",
+      "from_output": {
+        "verdict": "red",
+        "reason": "step-failed",
+        "failed_step": "Use token"
+      }
+    }
+  },
+  "note": "Indistinguishable from test-fails in the output. Only preflight can tell."
+}

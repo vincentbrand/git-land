@@ -1,0 +1,26 @@
+{
+  "scenario": "mixed-j-skipped",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "skipped",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:skipped": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output",
+      "note": "act prints nothing at all for this job"
+    }
+  },
+  "note": "exit 0 and empty stdout"
+}

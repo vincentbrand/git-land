@@ -1,0 +1,5 @@
+{"level":"info","msg":"Using docker host 'unix:///var/run/docker.sock', and daemon socket 'unix:///var/run/docker.sock'","time":"2026-12-24T13:16:06+01:00"}
+level=warning msg= ⚠ You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. ⚠ 
+
+{"level":"info","msg":"Start server on http://HOSTIP:34731","time":"2026-12-24T13:16:06+01:00"}
+Error: Error response from daemon: failed to resolve reference "registry.invalid/spike/no-such-service:0": failed to do request: Head "https://registry.invalid/v2/spike/no-such-service/manifests/0": dialing registry.invalid:443 container via direct connection because Docker Desktop has no HTTPS proxy: connecting to registry.invalid:443: dial tcp: lookup registry.invalid: no such host

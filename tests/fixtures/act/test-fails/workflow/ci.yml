@@ -1,0 +1,16 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: echo "installing"
+      - name: Run tests
+        run: |
+          echo "running tests"
+          echo "FAIL: test_addition expected 4 got 5" >&2
+          exit 1
+      - name: Report
+        run: echo "never reached"

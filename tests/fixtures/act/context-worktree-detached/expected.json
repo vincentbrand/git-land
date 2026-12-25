@@ -1,0 +1,25 @@
+{
+  "scenario": "context-worktree-detached",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "green",
+  "jobs": {
+    "ci.yml:ctx": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  },
+  "note": "untracked and modified files are copied, gitignored ones are not; .git is a file"
+}

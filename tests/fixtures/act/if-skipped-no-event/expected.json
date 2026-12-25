@@ -1,0 +1,46 @@
+{
+  "scenario": "if-skipped-no-event",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": false
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:always-false": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output"
+    },
+    "ci.yml:push-only": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output"
+    },
+    "ci.yml:not-draft": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output",
+      "note": "null == false is true in the expression language"
+    },
+    "ci.yml:base-develop": {
+      "verdict": "unknown",
+      "reason": "skipped-by-condition",
+      "decided_by": "output",
+      "note": "github.base_ref is empty without -e; GitHub would run this job"
+    },
+    "ci.yml:runs": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  }
+}

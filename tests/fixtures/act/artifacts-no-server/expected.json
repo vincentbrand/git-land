@@ -1,0 +1,31 @@
+{
+  "scenario": "artifacts-no-server",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": false
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:produce": {
+      "verdict": "unknown",
+      "reason": "act-limitation",
+      "decided_by": "output",
+      "note": "false red unless demoted: 'Unable to get the ACTIONS_RUNTIME_TOKEN env variable' (no --artifact-server-path)",
+      "failed_step": "actions/upload-artifact@v4"
+    },
+    "ci.yml:consume": {
+      "verdict": "unknown",
+      "reason": "upstream-not-green",
+      "decided_by": "output"
+    }
+  }
+}

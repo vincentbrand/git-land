@@ -1,0 +1,32 @@
+{
+  "_comment": "Reference rule data for the classifier, derived from the spike (act 0.2.89). classify.py applies it to every fixture and compares with expected.json. Substring matches, first match wins, anything unmatched is unknown.",
+  "run_rules": [
+    {"id": "dry-run",            "where": "stdout-json", "field": "dryrun", "equals": true,                   "reason": "dry-run"},
+    {"id": "act-fatal",          "where": "stderr",      "contains": "\"level\":\"fatal\"",                  "reason": "act-fatal"},
+    {"id": "workflow-invalid",   "where": "stderr",      "contains": "Error: workflow is not valid.",        "reason": "workflow-invalid"},
+    {"id": "no-stages",          "where": "stderr",      "contains": "Error: Could not find any stages to run", "reason": "no-jobs-for-event"},
+    {"id": "unrecognised-stdout","where": "stdout",      "non_json_line": true,                               "reason": "unrecognised-output"}
+  ],
+  "skip_marker": "Skipping unsupported platform",
+  "continue_marker": "Failed but continue next step",
+  "demote_step_failure": [
+    {"id": "artifact-runtime-token", "contains": "Unable to get the ACTIONS_RUNTIME_TOKEN env variable", "reason": "act-limitation"},
+    {"id": "artifact-create",        "contains": "Failed to CreateArtifact",                            "reason": "act-limitation"},
+    {"id": "git-worktree",           "contains": "fatal: not a git repository",                         "reason": "act-limitation"},
+    {"id": "container-killed",       "contains": "exitcode '137'",                                      "reason": "container-killed"},
+    {"id": "step-timeout",           "contains": "context deadline exceeded",                           "reason": "step-timeout"},
+    {"id": "cancelled",              "contains": "context canceled",                                    "reason": "cancelled"}
+  ],
+  "setup_failure": [
+    {"id": "docker-down",   "contains": "failed to connect to the docker API",  "reason": "infra-docker-unavailable"},
+    {"id": "docker-down-2", "contains": "Cannot connect to the Docker daemon",  "reason": "infra-docker-unavailable"},
+    {"id": "pull-denied",   "contains": "pull access denied",                   "reason": "infra-image-pull-failed"},
+    {"id": "pull-resolve",  "contains": "failed to resolve reference",          "reason": "infra-image-pull-failed"},
+    {"id": "pull-manifest", "contains": "manifest unknown",                     "reason": "infra-image-pull-failed"},
+    {"id": "name-conflict", "contains": "Conflict. The container name",         "reason": "infra-container-conflict"},
+    {"id": "other",         "contains": "",                                     "reason": "infra-setup-failed"}
+  ],
+  "pre_stage_failure": [
+    {"id": "action-clone", "contains": "", "reason": "action-download-failed"}
+  ]
+}

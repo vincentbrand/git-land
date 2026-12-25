@@ -1,0 +1,14 @@
+name: GitSpike
+on: [pull_request]
+jobs:
+  git:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use git
+        shell: sh
+        run: |
+          echo "github.sha=${{ github.sha }}"
+          cat .git 2>/dev/null | head -1 || true
+          git -c safe.directory='*' rev-parse HEAD
+          git -c safe.directory='*' status --short

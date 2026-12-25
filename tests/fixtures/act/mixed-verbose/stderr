@@ -1,0 +1,232 @@
+{"level":"debug","msg":"Handling container host and socket","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Defaulting container socket to DOCKER_HOST","time":"2026-12-24T13:16:39+01:00"}
+{"level":"info","msg":"Using docker host 'unix:///var/run/docker.sock', and daemon socket 'unix:///var/run/docker.sock'","time":"2026-12-24T13:16:39+01:00"}
+level=warning msg= ⚠ You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. ⚠ 
+
+{"level":"debug","msg":"Loading environment from /WORKDIR/.env","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Conditional GET for notices etag=bf7dab1c-ce22-47db-8b91-d5c3ff28bcf8","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Loading action inputs from /WORKDIR/.input","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Loading secrets from /WORKDIR/.secrets","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Loading vars from /WORKDIR/.vars","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Evaluated matrix inclusions: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Loading workflows from '/WORKDIR/.github/workflows'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Loading workflows recursively","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found workflow 'ci.yml' in '/WORKDIR/.github/workflows/ci.yml'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Reading workflow '/WORKDIR/.github/workflows/ci.yml'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Using first passed in arguments event for filtering: pull_request","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Preparing plan for a event: pull_request","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Using first passed in arguments event: pull_request","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Planning jobs for event: pull_request","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Reading event.json from /SCRATCH/event.json","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Artifacts base path '/SCRATCH/artifacts'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","module":"artifactcache","msg":"gc: 2026-12-24 13:16:39.258555 +0100 CET m=+0.003518376","time":"2026-12-24T13:16:39+01:00"}
+{"level":"info","msg":"Start server on http://HOSTIP:34731","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Plan Stages: [0x3db6b8d1e180 0x3db6b8d1e198]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [lint Unit tests mac deploy skipped docs]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Name: lint","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    5 14}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: echo \"lint ok\"","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [lint Unit tests mac deploy skipped docs]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Name: Unit tests","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    10 14}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: Install","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: Run tests","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [lint Unit tests mac deploy skipped docs]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Name: mac","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str macos-latest  \u003cnil\u003e []    19 14}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: echo \"on mac\"","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [lint Unit tests mac deploy skipped docs]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Name: deploy","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    23 14}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: Use token","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [lint Unit tests mac deploy skipped docs]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Name: skipped","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    31 14}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.If: {8 0 !!str github.event_name == 'push'  \u003cnil\u003e []    30 9}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: echo \"only on push\"","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [lint Unit tests mac deploy skipped docs]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Name: docs","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    45 14}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Steps: echo \"docs ok\"","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Detected CPUs: 18","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"PlanExecutor concurrency: 18","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Detected CPUs: 18","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"invalid character 'I' looking for beginning of value","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:39+01:00"}
+{"level":"debug","msg":"Stages Runs: [after-lint after-test]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Name: after-lint","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {8 0 !!str lint  \u003cnil\u003e []    41 12}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    40 14}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Steps: echo \"after lint\"","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Stages Runs: [after-lint after-test]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Name: after-test","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.RawNeeds: {8 0 !!str test  \u003cnil\u003e []    36 12}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.RawRunsOn: {8 0 !!str ubuntu-latest  \u003cnil\u003e []    35 14}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Env: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.If: {0 0  success()  \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Steps: echo \"after test\"","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.TimeoutMinutes: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Services: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Strategy: \u003cnil\u003e","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.RawContainer: {0 0    \u003cnil\u003e []    0 0}","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.Shell: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Defaults.Run.WorkingDirectory: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Outputs: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Uses: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.With: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job.Result: ","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Empty Strategy, matrixes=[map[]]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Job Matrices: [map[]]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Runner Matrices: map[]","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Final matrix after applying user inclusions '[map[]]'","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"unable to get git repo (githubInstance: github.com; remoteName: origin, repoPath: /WORKDIR): remote not found","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Found revision: c6d558f768d0b3e9ea13aa4b66fbd385fbb6d962","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Detected CPUs: 18","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"PlanExecutor concurrency: 18","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Detected CPUs: 18","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:40+01:00"}
+{"level":"debug","msg":"Parallel tasks (0) below minimum, setting to 1","time":"2026-12-24T13:16:40+01:00"}
+Error: Job 'Unit tests' failed

@@ -1,0 +1,11 @@
+name: Filtered
+on:
+  pull_request:
+    branches: [release/**]
+    paths: ['src/**']
+    types: [labeled]
+jobs:
+  filtered:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "GitHub would not run this for a PR into develop touching docs/"

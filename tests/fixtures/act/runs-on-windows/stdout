@@ -1,0 +1,1 @@
+{"dryrun":false,"job":"Spike CI/win","jobID":"win","level":"info","matrix":{},"msg":"🚧  Skipping unsupported platform -- Try running with `-P windows-latest=...`","time":"2026-12-24T13:16:00+01:00"}

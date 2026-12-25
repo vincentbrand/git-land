@@ -1,0 +1,25 @@
+{
+  "scenario": "needs-j-a",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": "a",
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "red",
+  "jobs": {
+    "ci.yml:a": {
+      "verdict": "red",
+      "reason": "step-failed",
+      "decided_by": "output",
+      "failed_step": "Break"
+    }
+  }
+}

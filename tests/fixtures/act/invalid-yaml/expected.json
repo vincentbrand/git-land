@@ -1,0 +1,19 @@
+{
+  "scenario": "invalid-yaml",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": "workflow-invalid",
+  "overall": "unknown",
+  "jobs": {},
+  "note": "no job can be enumerated"
+}

@@ -1,0 +1,4 @@
+act
+pull_request
+--json
+--rm

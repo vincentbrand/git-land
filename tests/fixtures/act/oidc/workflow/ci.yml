@@ -1,0 +1,19 @@
+name: Spike CI
+on: [pull_request]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  oidc-silent:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show OIDC env
+        run: echo "url=[${ACTIONS_ID_TOKEN_REQUEST_URL}] token length=${#ACTIONS_ID_TOKEN_REQUEST_TOKEN}"
+  oidc-required:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Request OIDC token
+        run: |
+          test -n "$ACTIONS_ID_TOKEN_REQUEST_URL" || { echo "::error::OIDC token endpoint not available" ; exit 1; }

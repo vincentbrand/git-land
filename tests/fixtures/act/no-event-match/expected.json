@@ -1,0 +1,19 @@
+{
+  "scenario": "no-event-match",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": "no-jobs-for-event",
+  "overall": "unknown",
+  "jobs": {},
+  "note": "exit 1, never green"
+}

@@ -1,0 +1,13 @@
+act
+pull_request
+--json
+--rm
+--pull=false
+-P
+ubuntu-latest=node:22-trixie-slim
+-s
+GITHUB_TOKEN=
+--artifact-server-path
+/SCRATCH/artA
+--artifact-server-port
+34732

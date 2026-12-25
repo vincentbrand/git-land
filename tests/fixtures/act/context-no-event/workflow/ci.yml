@@ -1,0 +1,27 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  ctx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dump
+        run: |
+          echo "event_name=${{ github.event_name }}"
+          echo "sha=${{ github.sha }}"
+          echo "ref=${{ github.ref }}"
+          echo "ref_name=${{ github.ref_name }}"
+          echo "head_ref=${{ github.head_ref }}"
+          echo "base_ref=${{ github.base_ref }}"
+          echo "repository=${{ github.repository }}"
+          echo "actor=${{ github.actor }}"
+          echo "pr_number=${{ github.event.pull_request.number }}"
+          echo "pr_head_sha=${{ github.event.pull_request.head.sha }}"
+          echo "workspace=${{ github.workspace }}"
+          echo "pwd=$(pwd)"
+          ls -a | tr '\n' ' '; echo
+          echo "git: $( (git rev-parse HEAD 2>&1 || true) | head -1)"
+          echo "dotgit: $(ls -ld .git 2>&1 | cut -c1-10)"
+          echo "untracked: $(cat untracked.txt 2>&1)"
+          echo "ignored: $(cat ignored.txt 2>&1)"
+          echo "modified: $(cat tracked.txt 2>&1)"

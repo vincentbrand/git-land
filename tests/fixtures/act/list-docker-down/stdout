@@ -1,0 +1,9 @@
+Stage  Job ID      Job name    Workflow name  Workflow file  Events      
+0      docs        docs        Spike CI       ci.yml         pull_request
+0      lint        lint        Spike CI       ci.yml         pull_request
+0      test        Unit tests  Spike CI       ci.yml         pull_request
+0      mac         mac         Spike CI       ci.yml         pull_request
+0      deploy      deploy      Spike CI       ci.yml         pull_request
+0      skipped     skipped     Spike CI       ci.yml         pull_request
+1      after-test  after-test  Spike CI       ci.yml         pull_request
+1      after-lint  after-lint  Spike CI       ci.yml         pull_request

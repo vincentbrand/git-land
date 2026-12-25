@@ -1,0 +1,32 @@
+{
+  "scenario": "step-timeout",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "unknown",
+  "jobs": {
+    "ci.yml:step-timeout": {
+      "verdict": "unknown",
+      "reason": "step-timeout",
+      "decided_by": "output",
+      "note": "step timeout-minutes is honoured: 'context deadline exceeded'",
+      "failed_step": "Slow step"
+    },
+    "ci.yml:job-timeout": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output",
+      "note": "job-level timeout-minutes: 1 was IGNORED (ran 80 s and passed); GitHub would cancel it"
+    }
+  }
+}

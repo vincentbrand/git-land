@@ -1,0 +1,5 @@
+{"level":"info","msg":"Using docker host 'unix:///var/run/docker.sock', and daemon socket 'unix:///var/run/docker.sock'","time":"2026-12-24T13:15:56+01:00"}
+level=warning msg= ⚠ You are using Apple M-series chip and you have not specified container architecture, you might encounter issues while running act. If so, try running it with '--container-architecture linux/amd64'. ⚠ 
+
+{"level":"info","msg":"Start server on http://HOSTIP:34731","time":"2026-12-24T13:15:56+01:00"}
+Error: Job 'test' failed

@@ -1,0 +1,26 @@
+{
+  "scenario": "secret-provided",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [
+      "DEPLOY_TOKEN"
+    ],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": true
+  },
+  "run_reason": null,
+  "overall": "green",
+  "jobs": {
+    "ci.yml:deploy": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  }
+}

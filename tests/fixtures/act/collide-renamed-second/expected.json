@@ -1,0 +1,24 @@
+{
+  "scenario": "collide-renamed-second",
+  "kind": "run",
+  "inputs": {
+    "event": "pull_request",
+    "platforms": [
+      "ubuntu-latest"
+    ],
+    "secrets": [],
+    "job_filter": null,
+    "killed_by_engine": false,
+    "dryrun": false,
+    "event_payload": false
+  },
+  "run_reason": null,
+  "overall": "green",
+  "jobs": {
+    "ci.yml:slow": {
+      "verdict": "green",
+      "reason": "passed",
+      "decided_by": "output"
+    }
+  }
+}

@@ -77,7 +77,8 @@ itself:
    branch whose commit was already handled (green, red, landed, sent as a
    regular PR) is not queued again until it moves; a branch whose tip is
    already contained in the target is not queued at all. A deleted branch
-   leaves the queue.
+   leaves the queue. A branch taken out with `git land remove` stays
+   out until it moves to another commit or is added by hand.
 2. **Check.** Queued entries are checked with `act`, `act.concurrency` at a
    time, each in its own scratch checkout.
 3. **Trigger.** The batch triggers are evaluated on every change and on
@@ -103,7 +104,10 @@ event (`<time> <event> key=value ...`): `pickup`, `entry` (every state
 change of a branch, so `state=green`, `state=red`, `state=landed`),
 `batch` (`state=ready`, with the trigger that closed it), `handoff`
 (`status=pr_open`, `status=merged`, with the PR's URL), `error` /
-`recovered`, `start` / `stop`. An error that repeats is logged at its 1st,
+`recovered`, `start` / `stop`. A check that has been in flight for two
+minutes with no `act` running gets a `waiting stage=check` line: usually
+another git-land on the machine, or the leftover `act` of one that was
+killed, holds the machine-wide act lock. An error that repeats is logged at its 1st,
 2nd, 4th, 8th ... occurrence and retried with a growing pause (up to five
 minutes). At 5 MiB the file is renamed to `runner.log.1` and a new one is
 started.
@@ -152,6 +156,37 @@ Machine-specific settings go in `<git-common-dir>/land/config.local.toml`
 binary = "/opt/homebrew/bin/act"
 ```
 
+## Limits of the local check
+
+The local check is `act` in the images you configured, not GitHub. Green
+means "act ran every job and it passed there". What the tool does about
+the differences it knows of:
+
+- **Context that differs locally.** The check runs a generated
+  `pull_request` event. Only a few `github.*` values are the same as in
+  the batch's pull request on GitHub: `event_name`, `base_ref`, `ref`,
+  `workflow`, `job`, `event.pull_request.base.ref` and `.draft`, and, when
+  the URL of the target remote names the repository (`owner/name`),
+  `repository`, `repository_owner`, `event.repository.full_name` and
+  `event.pull_request.{head,base}.repo.full_name` / `head.repo.fork`. A
+  job with a step `if:` on anything else (`github.actor`, labels,
+  `head_ref`, ...), or that reads a `github.event.*` field the local event
+  lacks, is **unknown** (`untrusted-context`), never green. A script that
+  reads `$GITHUB_ACTOR` or the event file itself cannot be seen.
+- **Results belong to the tree, not the commit.** A result is kept per
+  tree and settings and reused for any commit with the same content. A job
+  that depends on commit history or metadata (commit-message lint, DCO,
+  `git describe`, a diff against the base branch) is therefore not run
+  again for a merge commit with the same tree. Set `[act] cache = false`
+  in a repository with such jobs.
+- **Flaky jobs.** When two real runs of the same tree disagree (red, then
+  green, or the reverse), nothing is kept for that tree any more: every
+  later check runs, and a green job that was red before is marked `flaky`.
+- **One act at a time.** With `act.machine_lock` (default) checks on one
+  machine wait for each other; a check that waits longer than twice the
+  act timeout plus a minute gives up as unknown
+  (`infra-machine-lock-timeout`) and says who holds the lock.
+
 ## Development
 
 ```sh
@@ -161,7 +196,10 @@ cargo test
 ```
 
 Tests use throwaway repositories and scripted stand-ins for `act` and `gh`;
-they need neither Docker nor network access and never touch your git config.
+they need no network access and never touch your git config. The cache tests
+ask the local Docker daemon for image ids, so Docker must be running; the
+tests against real `act` are ignored by default and run with
+`cargo test --test engine_real_act -- --ignored real_act`.
 Setting `GIT_LAND_NOW` (unix seconds or RFC 3339) pins the tool's clock.
 A long-running `git land run` reads the time from the file named by
 `GIT_LAND_NOW_FILE` on every tick instead, so a test can let time pass.

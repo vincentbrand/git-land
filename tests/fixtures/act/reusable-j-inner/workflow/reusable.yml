@@ -1,0 +1,13 @@
+name: Reusable
+on:
+  workflow_call:
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inner tests
+        run: exit 1
+  inner-mac:
+    runs-on: macos-latest
+    steps:
+      - run: echo "mac inside reusable"

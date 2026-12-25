@@ -1,0 +1,16 @@
+name: Spike CI
+on: [pull_request]
+jobs:
+  cached:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: .cache-dir
+          key: spike-cache-v1
+      - name: Fill cache
+        run: |
+          echo "cache-hit=[${{ steps.cache.outputs.cache-hit }}]"
+          mkdir -p .cache-dir && echo data > .cache-dir/file
