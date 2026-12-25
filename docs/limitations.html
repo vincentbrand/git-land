@@ -55,9 +55,9 @@
 <tr><td>Triggers, assembly, conflict drop, bisect, <code>go</code>, <code>go --dry-run</code></td><td><span class="chip green">run for real</span> including a merge conflict and a fails-only-in-combination branch</td></tr>
 <tr><td>Push gate</td><td><span class="chip green">run for real</span> a direct push is refused; git land's own pushes pass</td></tr>
 <tr><td>Runner (<code>run --once</code>), log, pickup</td><td><span class="chip green">run for real</span></td></tr>
-<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>split</code></td><td><span class="chip amber">run against a stand-in</span> the project's scripted replacement for <code>gh</code>, which answers like GitHub without the network. Not against github.com.</td></tr>
+<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>retry</code>, <code>split</code>, <code>auto_merge</code>, drift demotion, the runner</td><td><span class="chip green">run for real</span> on github.com, in a public repository with GitHub's runners and a private one with Ubicloud's. See <code>docs/e2e-results.md</code>.</td></tr>
 <tr><td><code>skips</code> and <code>report</code> output</td><td><span class="chip green">run for real</span> on the demo data; the skip list and drift tables were empty</td></tr>
-<tr><td><code>retry</code>, <code>auto_merge</code>, <code>run --install</code>, drift demotion, a learned skip</td><td><span class="chip grey">from the code</span> described from the source and its tests, not executed for this manual</td></tr>
+<tr><td><code>run --install</code>, a learned skip</td><td><span class="chip grey">from the code</span> described from the source and its tests, not executed for this manual</td></tr>
 </tbody></table></div>
 
 <h2 id="first-day">What surprises people on day one</h2>
@@ -99,7 +99,7 @@
 <h2 id="act">How far the local test can be trusted</h2>
 <p><code>act</code> imitates GitHub's runners. It is not GitHub's runners. The project treats this honestly, but the evidence behind the rules is narrow:</p>
 <ul>
-  <li><strong>One version, one platform.</strong> All behaviour was recorded with <code>act</code> 0.2.89 on macOS on Apple silicon with Docker Desktop. Linux hosts and other versions were not tried.</li>
+  <li><strong>One version, one platform.</strong> All behaviour was recorded with <code>act</code> 0.2.89 on macOS on Apple silicon with Docker Desktop; the same version is tested on Linux x64 with every change. Other versions were not tried.</li>
   <li><strong>Matching on wording.</strong> The classifier recognises messages by fragments of text. A new <code>act</code> release that rewords a message produces “unknown” (safe), never a false green, but it can quietly raise your unknown rate.</li>
   <li><strong>Mostly small workloads.</strong> The experiments used a slim image and trivial steps; since then a real documentation site was built with it and gave the same answers as GitHub. No large repository yet. <code>act</code> copies the whole checkout into every job, so big repositories may be slow.</li>
   <li><strong>Runner images differ from GitHub's.</strong> The image you map to <code>ubuntu-latest</code> is not the machine GitHub uses. Missing tools in your image show up as red tests locally that would be green on GitHub.</li>

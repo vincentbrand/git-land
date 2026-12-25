@@ -17,8 +17,9 @@ limits. The design is described in [`plans/`](plans/git-land-00-overview.md).
 ## Build and install
 
 ```sh
-cargo build --release
-cargo install --path .        # puts git-land in ~/.cargo/bin
+cargo install --locked --git https://github.com/vincentbrand/git-land   # puts git-land in ~/.cargo/bin
+# or from a checkout of the source:
+cargo install --locked --path .
 ```
 
 Git runs any program called `git-land` on the `PATH` as `git land`:

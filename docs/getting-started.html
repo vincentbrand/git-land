@@ -76,7 +76,7 @@
 <div class="table-scroll"><table>
 <thead><tr><th>You need</th><th>Why</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><strong>macOS or Linux</strong></td><td>The tool uses Unix features (shell hook, file locks, process groups)</td><td>Only macOS on Apple silicon has actually been tried. Linux is untested. Windows is not supported.</td></tr>
+<tr><td><strong>macOS or Linux</strong></td><td>The tool uses Unix features (shell hook, file locks, process groups)</td><td>Used on macOS with Apple silicon. On Linux (x64) the full test suite and the end-to-end runs with real <code>act</code> pass on every change; it has not been used there day to day. Windows is not supported.</td></tr>
 <tr><td><strong>git</strong></td><td>Everything goes through the normal <code>git</code> command</td><td>2.38 or newer is what the demo scripts require.</td></tr>
 <tr><td><strong>Rust and Cargo</strong> 1.89+</td><td>To build the program. There is no ready-made download.</td><td>Install from <a href="https://rustup.rs">rustup.rs</a>. Not needed after the build.</td></tr>
 <tr><td><strong>Docker</strong>, running</td><td><code>act</code> runs every test job in a container</td><td>Installed is not enough: the Docker daemon must be up. <code>git land doctor</code> checks both.</td></tr>
@@ -89,9 +89,9 @@
 <p>For the demo repository you also need <code>python3</code> 3.9+ and, to run its verifier, <code>node</code> 22+.</p>
 
 <h2 id="install">Build and install</h2>
-<pre><code><span class="c"># in the git-land source folder</span>
-cargo build --release
-cargo install --path .        <span class="c"># copies git-land to ~/.cargo/bin</span></code></pre>
+<pre><code>cargo install --locked --git https://github.com/vincentbrand/git-land   <span class="c"># puts git-land in ~/.cargo/bin</span>
+<span class="c"># or, in the git-land source folder:</span>
+cargo install --locked --path .</code></pre>
 <p>That is the whole installation. Git has a simple convention: any program on your <code>PATH</code> named <code>git-something</code> can be run as <code>git something</code>. So once <code>git-land</code> is in <code>~/.cargo/bin</code> (and that folder is on your <code>PATH</code>, which rustup sets up), <code>git land</code> works in every repository.</p>
 <div class="note">
   <span class="label">Small trap</span>
