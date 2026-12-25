@@ -47,9 +47,21 @@ impl Context {
         Git::new(&self.repo.worktree_root)
     }
 
-    /// git in another directory (for example a scratch worktree).
+    /// git in another directory. In a scratch checkout (anything below
+    /// [`StateDir::worktrees_dir`]) it is bound to that checkout and cannot
+    /// reach the repository around it, see [`Git::scratch`].
     pub fn git_in(&self, dir: &Path) -> Git {
-        Git::new(dir)
+        let scratches = self.state().worktrees_dir();
+        match dir.strip_prefix(&scratches).map(|rest| rest.iter().next()) {
+            Ok(Some(name)) => Git::scratch(&scratches.join(name), &self.repo.common_dir).at(dir),
+            _ => Git::new(dir),
+        }
+    }
+
+    /// git in the shared git directory: works whatever is checked out, and
+    /// also when the worktree the tool was started in has been removed.
+    pub fn shared_git(&self) -> Git {
+        Git::new(&self.repo.common_dir)
     }
 
     /// The state directory `<common-dir>/land`. Call

@@ -65,12 +65,13 @@ use serde_json::json;
 
 use crate::context::Context;
 use crate::error::{Error, Result};
+use crate::git::Git;
 use crate::state::db::Migration;
 
 use super::{classify, plan, reason, workflow, CheckResult, Verdict};
 
 /// Bump when the engine's logic changes what a stored result would be.
-pub const ENGINE_VERSION: u32 = 2;
+pub const ENGINE_VERSION: u32 = 5;
 
 pub const MIGRATIONS: &[Migration] = &[
     (
@@ -149,8 +150,7 @@ fn docker(args: &[&str]) -> Option<std::process::Output> {
 }
 
 /// The workflow files of `tree`, as text.
-fn workflow_texts(ctx: &Context, tree: &str) -> Vec<String> {
-    let git = ctx.git();
+fn workflow_texts(ctx: &Context, git: &Git, tree: &str) -> Vec<String> {
     let dir = ctx.config.act.workflows.trim_end_matches('/');
     let Ok(names) = git.run(["ls-tree", "--name-only", &format!("{tree}:{dir}")]) else {
         return Vec::new();
@@ -169,17 +169,17 @@ fn workflow_texts(ctx: &Context, tree: &str) -> Vec<String> {
 /// the runner images of the effective platform map and the `container:`,
 /// `services:` and `docker://` images of the workflow files. `None` when
 /// one of them cannot be determined.
-fn image_ids(ctx: &Context, tree: &str) -> Option<BTreeMap<String, String>> {
+fn image_ids(ctx: &Context, git: &Git, tree: &str) -> Option<BTreeMap<String, String>> {
     let mut platforms = BTreeMap::new();
     let _ = plan::parse_actrc(&plan::user_actrc_text().unwrap_or_default(), &mut platforms);
-    if let Ok(repo_actrc) = ctx.git().run(["cat-file", "-p", &format!("{tree}:.actrc")]) {
+    if let Ok(repo_actrc) = git.run(["cat-file", "-p", &format!("{tree}:.actrc")]) {
         let _ = plan::parse_actrc(&repo_actrc, &mut platforms);
     }
     let mut names: BTreeSet<String> = platforms
         .into_values()
         .chain(ctx.config.act.platforms.values().cloned())
         .collect();
-    for text in workflow_texts(ctx, tree) {
+    for text in workflow_texts(ctx, git, tree) {
         names.extend(workflow::images(&text));
     }
     let mut images = BTreeMap::new();
@@ -206,20 +206,23 @@ fn image_ids(ctx: &Context, tree: &str) -> Option<BTreeMap<String, String>> {
 }
 
 /// The cache key for checking `tree` with `act_version` under the current
-/// config and machine settings; `None` when there cannot be one (see the
+/// config and machine settings. `git` works in the checkout that is
+/// tested: the tree of a merge that was made there exists nowhere else.
+/// `None` when there cannot be one (see the
 /// module documentation) or `act.cache` is off.
-pub fn key(ctx: &Context, tree: &str, act_version: &str) -> Result<Option<String>> {
+pub fn key(ctx: &Context, git: &Git, tree: &str, act_version: &str) -> Result<Option<String>> {
     let act = &ctx.config.act;
     if !act.cache {
         return Ok(None);
     }
-    let Some(images) = image_ids(ctx, tree) else {
+    // Without the workflow files nobody knows which images are used.
+    let Ok(workflows) = git.rev_parse(&format!("{tree}:{}", act.workflows.trim_end_matches('/')))
+    else {
         return Ok(None);
     };
-    let workflows = ctx
-        .git()
-        .rev_parse(&format!("{tree}:{}", act.workflows.trim_end_matches('/')))
-        .unwrap_or_else(|_| "none".to_string());
+    let Some(images) = image_ids(ctx, git, tree) else {
+        return Ok(None);
+    };
     Ok(Some(
         json!({
             "engine": ENGINE_VERSION,
@@ -235,6 +238,7 @@ pub fn key(ctx: &Context, tree: &str, act_version: &str) -> Result<Option<String
             "pull": act.pull,
             "pass_github_token": act.pass_github_token,
             "if_skipped": act.if_skipped.as_str(),
+            "not_local": act.not_local,
             "secrets_file": file_identity(ctx, &act.secrets_file)?,
             "vars_file": file_identity(ctx, &act.vars_file)?,
             "user_actrc": plan::user_actrc_text()?,
@@ -242,6 +246,27 @@ pub fn key(ctx: &Context, tree: &str, act_version: &str) -> Result<Option<String
         })
         .to_string(),
     ))
+}
+
+/// Do a key taken before a run and one taken after it describe the same
+/// inputs? They may differ in one way: an image that was absent is there
+/// now, because the run pulled it.
+pub fn same_inputs(before: &str, after: &str) -> bool {
+    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
+    let (Some(mut before), Some(after)) = (parse(before), parse(after)) else {
+        return false;
+    };
+    if let (Some(old), Some(new)) = (
+        before.get_mut("images").and_then(|v| v.as_object_mut()),
+        after.get("images").and_then(|v| v.as_object()),
+    ) {
+        for (name, id) in old.iter_mut().filter(|(_, id)| *id == ABSENT) {
+            if let Some(now) = new.get(name) {
+                *id = now.clone();
+            }
+        }
+    }
+    before == after
 }
 
 /// The stored result for `key`, marked as cached.
@@ -332,4 +357,22 @@ pub fn record(ctx: &Context, key: &str, result: &mut CheckResult, storable: bool
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_inputs;
+
+    #[test]
+    fn only_a_pulled_image_may_change_during_a_run() {
+        let key = |id: &str, hash: &str| {
+            serde_json::json!({"images": {"node:22": id}, "secrets_file": hash}).to_string()
+        };
+        assert!(same_inputs(&key("sha256:1", "a"), &key("sha256:1", "a")));
+        assert!(same_inputs(&key("absent", "a"), &key("sha256:1", "a")));
+        assert!(!same_inputs(&key("sha256:1", "a"), &key("sha256:2", "a")));
+        assert!(!same_inputs(&key("sha256:1", "a"), &key("absent", "a")));
+        assert!(!same_inputs(&key("absent", "a"), &key("sha256:1", "b")));
+        assert!(!same_inputs("not json", "not json"));
+    }
 }

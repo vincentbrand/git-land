@@ -45,6 +45,8 @@ pub struct Settings {
     pub vars_file: Option<PathBuf>,
     pub pass_github_token: bool,
     pub if_skipped: IfSkipped,
+    /// `act.not_local`: job keys (`ci.yml/test`) or plain job ids.
+    pub not_local: Vec<String>,
     pub pull: bool,
     /// An actrc line that could change which jobs run or what they see.
     pub actrc_problem: Option<String>,
@@ -126,6 +128,7 @@ impl Settings {
             vars_file,
             pass_github_token: act.pass_github_token,
             if_skipped: act.if_skipped,
+            not_local: act.not_local.clone(),
             pull: act.pull,
             actrc_problem,
             user_actrc,
@@ -191,7 +194,7 @@ pub(crate) fn slug_of_url(url: &str) -> Option<String> {
 
 /// The target branch's tip: the remote-tracking ref, else the local
 /// branch.
-fn base_sha(ctx: &Context) -> Option<String> {
+pub(crate) fn base_sha(ctx: &Context) -> Option<String> {
     let target = &ctx.config.target;
     let git = ctx.git();
     [
@@ -420,6 +423,8 @@ pub struct PlannedJob {
     /// that really failed in one of the other jobs still makes the call
     /// red.
     pub own_flagged: bool,
+    /// A step runs a git command that needs older commits.
+    pub reads_history: bool,
 }
 
 /// The jobs expected for the event.
@@ -429,6 +434,9 @@ pub struct Plan {
     /// Why there is nothing to run although nothing is wrong with a job,
     /// e.g. no workflow listens to the event.
     pub empty_reason: Option<Reason>,
+    /// A job looks at the commit history: its result does not belong to
+    /// the tree alone and must not be reused for another commit.
+    pub reads_history: bool,
 }
 
 /// Read the workflow directory of `workdir` and plan the check.
@@ -534,7 +542,12 @@ pub fn plan_files(
             ),
         ))
     };
-    Plan { jobs, empty_reason }
+    let reads_history = jobs.iter().any(|job| job.reads_history);
+    Plan {
+        jobs,
+        empty_reason,
+        reads_history,
+    }
 }
 
 fn leaf_of(prefix: String, job: &Job, needs: Vec<String>) -> Leaf {
@@ -556,12 +569,50 @@ fn leaf_of(prefix: String, job: &Job, needs: Vec<String>) -> Leaf {
     }
 }
 
+/// `job` with the local actions its steps use read in, theirs included.
+/// An action that cannot be read is a problem of the job.
+fn with_local_actions(job: &Job, read: &dyn Fn(&str) -> Option<String>) -> Job {
+    let mut job = job.clone();
+    let mut seen = BTreeSet::new();
+    let mut queue: Vec<String> = job.steps.local_actions.iter().cloned().collect();
+    while let Some(uses) = queue.pop() {
+        if !seen.insert(uses.clone()) {
+            continue;
+        }
+        let dir = uses.trim_end_matches('/');
+        let found = ["action.yml", "action.yaml"]
+            .iter()
+            .find_map(|name| read(&format!("{dir}/{name}")));
+        let action = match found {
+            Some(text) => workflow::parse_action(&text),
+            // An action that is only a Dockerfile has no steps to judge.
+            None if read(&format!("{dir}/Dockerfile")).is_some() => continue,
+            None => Err("there is no action.yml in the commit".to_string()),
+        };
+        match action {
+            Ok((refs, steps)) => {
+                queue.extend(steps.local_actions.iter().cloned());
+                job.body.merge(&refs);
+                job.refs.merge(&refs);
+                job.steps.merge(&steps);
+            }
+            Err(why) => {
+                job.steps
+                    .problem
+                    .get_or_insert(format!("uses {uses}, which cannot be read ({why})"));
+            }
+        }
+    }
+    job
+}
+
 fn plan_job(
     wf: &Workflow,
     job: &Job,
     settings: &Settings,
     read_callee: &dyn Fn(&str) -> Option<String>,
 ) -> PlannedJob {
+    let job = &with_local_actions(job, read_callee);
     let own = leaf_of(wf.name.clone(), job, Vec::new());
     let mut planned = PlannedJob {
         key: format!("{}/{}", wf.file, job.id),
@@ -577,13 +628,39 @@ fn plan_job(
         if_untrusted: job
             .if_expr
             .as_ref()
-            .and_then(|_| if_untrusted(wf, job, settings)),
+            .and_then(|_| if_untrusted(wf, job, settings, read_callee)),
         leaves: vec![own.clone()],
         own,
         reusable: job.uses.is_some(),
         preflight: job_rules(job, settings),
         own_flagged: true,
+        reads_history: job.steps.history.is_some() || job.steps.shows_commit,
     };
+    // A step's `if:` on `needs.*` is as good as the jobs behind it.
+    if planned.preflight.is_none() && job.body.cond_needs {
+        let mut seen = BTreeSet::new();
+        planned.preflight = job
+            .needs
+            .iter()
+            .find_map(|need| upstream_untrusted(wf, need, settings, read_callee, &mut seen))
+            .map(|why| {
+                Reason::new(
+                    reason::UNTRUSTED_CONTEXT,
+                    format!("a step's `if:` reads `needs`, and {why}; the step could be skipped here and run on GitHub"),
+                )
+            });
+    }
+    if settings
+        .not_local
+        .iter()
+        .any(|listed| *listed == planned.key || *listed == planned.id)
+    {
+        planned.preflight = Some(Reason::new(
+            reason::NOT_LOCAL,
+            "listed in act.not_local: only GitHub judges this job",
+        ));
+        return planned;
+    }
     let Some(uses) = &job.uses else {
         return planned;
     };
@@ -626,9 +703,24 @@ fn plan_job(
         .iter()
         .map(|inner| leaf_of(prefix.clone(), inner, inner.needs.clone()))
         .collect();
+    // A called workflow sees the secrets it is handed, under the names the
+    // caller gives them. What the caller itself reads is judged above.
+    let mut inside = settings.clone();
+    if let Some(passed) = &job.passes_secrets {
+        inside.secrets.retain(|name| name == "GITHUB_TOKEN");
+        inside.secrets.extend(passed.iter().cloned());
+    }
+    let settings = &inside;
     if planned.preflight.is_none() {
         planned.own_flagged = false;
         for (inner, leaf) in callee.jobs.iter().zip(&mut planned.leaves) {
+            let mut inner = with_local_actions(inner, read_callee);
+            planned.reads_history |= inner.steps.history.is_some() || inner.steps.shows_commit;
+            if inner.body.cond_inputs {
+                // Its inputs are what the caller passes.
+                inner.body.github.extend(job.body.github.iter().cloned());
+            }
+            let inner = &inner;
             let hit = if inner.uses.is_some() {
                 unsupported(
                     "calls another workflow in turn; nested calls are not judged locally"
@@ -668,7 +760,22 @@ fn job_rules(job: &Job, settings: &Settings) -> Option<Reason> {
     if let Some(text) = missing_inputs(&job.refs, settings) {
         return Some(Reason::new(reason::MISSING_SECRET, text));
     }
-    untrusted_context(&job.body, settings).map(|text| Reason::new(reason::UNTRUSTED_CONTEXT, text))
+    untrusted_context(&job.body, settings)
+        .or_else(|| untrusted_steps(job))
+        .map(|text| Reason::new(reason::UNTRUSTED_CONTEXT, text))
+}
+
+/// Something the steps do that works differently here than on GitHub.
+fn untrusted_steps(job: &Job) -> Option<String> {
+    if let Some(problem) = &job.steps.problem {
+        return Some(problem.clone());
+    }
+    match &job.steps.history {
+        Some(command) if !job.steps.full_history => Some(format!(
+            "runs `{command}`, which needs commits GitHub does not check out without `fetch-depth: 0`; they are there locally"
+        )),
+        _ => None,
+    }
 }
 
 fn runner_rule(job: &Job, settings: &Settings) -> Option<Reason> {
@@ -691,6 +798,15 @@ fn runner_rule(job: &Job, settings: &Settings) -> Option<Reason> {
                 ))
             }
         },
+        RunsOn::VarOr { var, .. } if settings.vars.contains(var) => {
+            return Some(Reason::new(
+                reason::RUNNER_UNRESOLVED,
+                format!("runs-on reads vars.{var}, which act.vars_file sets; remove it there to use the label written in the workflow"),
+            ))
+        }
+        // Not set here, so act uses the literal. Which machine GitHub
+        // picks is its own choice; the job is the same.
+        RunsOn::VarOr { label, .. } => vec![label.clone()],
         RunsOn::Unresolved(what) => {
             return Some(Reason::new(
                 reason::RUNNER_UNRESOLVED,
@@ -793,12 +909,13 @@ pub fn github_trusted(path: &str, settings: &Settings) -> bool {
 
 /// Does the local event payload hold a usable value for
 /// `github.event.<...>`? More than what is trusted in a condition: the
-/// two commit ids and the number are there to be passed on (to a
-/// checkout or a diff), although the number is not the real one.
+/// two commit ids and the number are there to be passed on (to a diff, a
+/// label). With a token the number is not: there is no pull request yet,
+/// and a job could ask GitHub about number 1, which is somebody else's.
 fn event_provided(path: &str, settings: &Settings) -> bool {
     github_trusted(path, settings)
         || match path {
-            "event.number" | "event.pull_request.number" => true,
+            "event.number" | "event.pull_request.number" => !settings.has_github_token(),
             "event.pull_request.head.sha" => settings.head_sha.is_some(),
             "event.pull_request.base.sha" => settings.base_sha.is_some(),
             _ => false,
@@ -834,10 +951,42 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
             repository_hint(path)
         ));
     }
+    if let Some(name) = body.cond_runner.iter().find(|name| !runner_trusted(name)) {
+        return Some(format!(
+            "a step's `if:` reads runner.{name}, which describes this machine; the step could be skipped here and run on GitHub"
+        ));
+    }
+    if let Some(why) = body
+        .cond_env
+        .iter()
+        .find_map(|name| untrusted_env(name, body, settings, &mut BTreeSet::new()))
+    {
+        return Some(format!(
+            "a step's `if:` reads {why}; the step could be skipped here and run there"
+        ));
+    }
+    if body.cond_inputs {
+        if let Some(path) = body.github.iter().find(|p| !github_trusted(p, settings)) {
+            return Some(format!(
+                "a step's `if:` reads an input, and the job passes on github.{path}, which is not the same locally as on GitHub"
+            ));
+        }
+        if let Some(name) = body.runner.iter().find(|name| !runner_trusted(name)) {
+            return Some(format!(
+                "a step's `if:` reads an input, and the job passes on runner.{name}, which describes this machine"
+            ));
+        }
+    }
+    if body.env.contains("ACT") {
+        return Some("reads env.ACT, which is only set by act".to_string());
+    }
     body.github
         .iter()
         .find(|path| {
-            (path.as_str() == "*" || path.as_str() == "event" || path.starts_with("event."))
+            (path.as_str() == "*"
+                || path.as_str() == "event"
+                || path.starts_with("event.")
+                || matches!(path.as_str(), "head_ref" | "ref_name"))
                 && !event_provided(path, settings)
         })
         .map(|path| {
@@ -851,6 +1000,52 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
                 )
             }
         })
+}
+
+/// Is `runner.<name>` the same here as on GitHub, or only a path?
+fn runner_trusted(name: &str) -> bool {
+    matches!(name, "os" | "temp" | "tool_cache" | "debug")
+}
+
+/// Why `env.<name>` in a condition may differ from GitHub.
+fn untrusted_env(
+    name: &str,
+    body: &Refs,
+    settings: &Settings,
+    seen: &mut BTreeSet<String>,
+) -> Option<String> {
+    if !seen.insert(name.to_string()) {
+        return None;
+    }
+    if name == "*" {
+        return Some("the env context with a computed key".to_string());
+    }
+    if let Some(def) = body.env_defs.get(name) {
+        if let Some(machine) = def.runner.iter().find(|name| !runner_trusted(name)) {
+            return Some(format!(
+                "env.{name}, which is runner.{machine} and describes this machine"
+            ));
+        }
+        if let Some(path) = def.github.iter().find(|p| !github_trusted(p, settings)) {
+            return Some(format!(
+                "env.{name}, which is github.{path} and not the same locally as on GitHub"
+            ));
+        }
+        return def
+            .env
+            .iter()
+            .find_map(|inner| untrusted_env(inner, body, settings, seen));
+    }
+    // Not defined in the workflow: set by an earlier step, or act's own.
+    // On GitHub the env context does not hold the runner's variables.
+    let by_act = ["ACT_", "ACTIONS_", "GITHUB_", "RUNNER_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || matches!(
+            name,
+            "ACT" | "CI" | "IMAGEOS" | "IMAGEVERSION" | "HOME" | "PATH"
+        );
+    by_act.then(|| format!("env.{name}, which act sets differently than GitHub"))
 }
 
 /// Why this text reads something whose local value may differ from
@@ -882,6 +1077,7 @@ fn upstream_untrusted(
     wf: &Workflow,
     id: &str,
     settings: &Settings,
+    read: &dyn Fn(&str) -> Option<String>,
     seen: &mut BTreeSet<String>,
 ) -> Option<String> {
     if !seen.insert(id.to_string()) {
@@ -890,15 +1086,19 @@ fn upstream_untrusted(
     let Some(job) = wf.jobs.iter().find(|job| job.id == id) else {
         return Some(format!("job `{id}` is not in the workflow file"));
     };
+    let job = &with_local_actions(job, read);
     if job.uses.is_some() {
         return Some(format!("job `{id}` calls another workflow"));
     }
     if let Some(why) = untrusted_refs(&job.refs, settings) {
         return Some(format!("job `{id}` {why}"));
     }
+    if let Some(why) = untrusted_context(&job.body, settings).or_else(|| untrusted_steps(job)) {
+        return Some(format!("job `{id}`: {why}"));
+    }
     job.needs
         .iter()
-        .find_map(|need| upstream_untrusted(wf, need, settings, seen))
+        .find_map(|need| upstream_untrusted(wf, need, settings, read, seen))
 }
 
 /// Why act evaluating this job's `if:` to false locally would not show
@@ -909,7 +1109,12 @@ fn upstream_untrusted(
 /// `needs.*`, every job it needs must itself read nothing untrusted, and
 /// so on through their own `needs`: an output computed from a value that
 /// differs on GitHub proves nothing here.
-fn if_untrusted(wf: &Workflow, job: &Job, settings: &Settings) -> Option<String> {
+fn if_untrusted(
+    wf: &Workflow,
+    job: &Job,
+    settings: &Settings,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     if let Some(why) = untrusted_refs(&job.if_refs, settings) {
         return Some(format!("its `if:` {why}"));
     }
@@ -921,7 +1126,7 @@ fn if_untrusted(wf: &Workflow, job: &Job, settings: &Settings) -> Option<String>
         if let Some(why) = job
             .needs
             .iter()
-            .find_map(|need| upstream_untrusted(wf, need, settings, &mut seen))
+            .find_map(|need| upstream_untrusted(wf, need, settings, read, &mut seen))
         {
             return Some(format!(
                 "its `if:` reads `needs`, and {why}; its outputs may differ on GitHub"
@@ -934,25 +1139,41 @@ fn if_untrusted(wf: &Workflow, job: &Job, settings: &Settings) -> Option<String>
 /// Two planned jobs that act prints with the same `job` and `jobID` (and
 /// runs in the same container name) cannot be told apart.
 fn mark_ambiguous(jobs: &mut [PlannedJob]) {
-    let leaves: Vec<(usize, String, String)> = jobs
+    // act names the container after workflow and job *name*.
+    let container = |leaf: &Leaf| -> Option<String> {
+        leaf.name_is_literal.then(|| {
+            format!("{}/{}", leaf.prefix, leaf.name)
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect()
+        })
+    };
+    let leaves: Vec<(usize, String, String, Option<String>)> = jobs
         .iter()
         .enumerate()
         .flat_map(|(index, job)| {
             job.leaves
                 .iter()
                 .chain(job.reusable.then_some(&job.own))
-                .map(move |leaf| (index, leaf.prefix.clone(), leaf.job_id.clone()))
+                .map(move |leaf| {
+                    (
+                        index,
+                        leaf.prefix.clone(),
+                        leaf.job_id.clone(),
+                        container(leaf),
+                    )
+                })
         })
         .collect();
     let overlaps =
         |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
     let mut clash: BTreeMap<usize, usize> = BTreeMap::new();
-    for (i, (owner_a, prefix_a, id_a)) in leaves.iter().enumerate() {
-        for (owner_b, prefix_b, id_b) in &leaves[i + 1..] {
-            if owner_a != owner_b
-                && id_a == id_b
-                && (overlaps(prefix_a, prefix_b) || overlaps(prefix_b, prefix_a))
-            {
+    for (i, (owner_a, prefix_a, id_a, container_a)) in leaves.iter().enumerate() {
+        for (owner_b, prefix_b, id_b, container_b) in &leaves[i + 1..] {
+            let same_lines =
+                id_a == id_b && (overlaps(prefix_a, prefix_b) || overlaps(prefix_b, prefix_a));
+            let same_container = container_a.is_some() && container_a == container_b;
+            if owner_a != owner_b && (same_lines || same_container) {
                 clash.entry(*owner_a).or_insert(*owner_b);
                 clash.entry(*owner_b).or_insert(*owner_a);
             }
@@ -983,6 +1204,7 @@ pub(crate) mod tests {
             vars_file: None,
             pass_github_token: false,
             if_skipped: IfSkipped::Unknown,
+            not_local: Vec::new(),
             pull: false,
             actrc_problem: None,
             user_actrc: String::new(),
@@ -1387,6 +1609,225 @@ pub(crate) mod tests {
         assert_eq!(include.leaves[0].legs, Legs::Count(2));
         let dynamic = single("    runs-on: ubuntu-latest\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n", &s);
         assert_eq!(dynamic.leaves[0].legs, Legs::Unknown);
+    }
+
+    /// The preflight code of job `j` with these steps (and more files).
+    fn code_with(head: &str, steps: &str, more: &[(&str, &str)]) -> Option<&'static str> {
+        let text = format!("name: CI\non: pull_request\n{head}jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{steps}");
+        let read = |path: &str| {
+            more.iter()
+                .find(|(name, _)| *name == path)
+                .map(|(_, text)| text.to_string())
+        };
+        let plan = plan_files(&[("ci.yml".to_string(), text)], &settings(), &read);
+        plan.jobs[0].preflight.as_ref().map(|reason| reason.code)
+    }
+
+    /// Each of these was green with real act while the guarded step, which
+    /// would fail on GitHub, never ran.
+    #[test]
+    fn conditions_that_differ_on_this_machine() {
+        let guarded = |condition: &str| format!("      - if: {condition}\n        run: exit 1\n");
+        let untrusted = Some(reason::UNTRUSTED_CONTEXT);
+        for condition in [
+            "${{ !env.ACT }}",
+            "runner.arch == 'X64'",
+            "env.GITHUB_ACTOR != 'nektos/act'",
+            "env['ACT'] != 'true'",
+            "contains(toJSON(env), 'x')",
+            "env.CI != 'true'",
+            "env.ImageOS == ''",
+            "${{ !env.ACTIONS_RUNTIME_TOKEN }}",
+        ] {
+            assert_eq!(
+                code_with("", &guarded(condition), &[]),
+                untrusted,
+                "{condition}"
+            );
+        }
+        for condition in [
+            "runner.os == 'Linux'",
+            "env.MODE == 'full'",
+            "steps.x.outputs.y == 'true'",
+            "always()",
+        ] {
+            assert_eq!(code_with("", &guarded(condition), &[]), None, "{condition}");
+        }
+        // Through an `env:` entry, directly and in two hops.
+        let env = "env:\n  WHO: ${{ github.actor }}\n  AGAIN: ${{ env.WHO }}\n  FIXED: yes\n";
+        assert_eq!(code_with(env, &guarded("env.WHO != 'x'"), &[]), untrusted);
+        assert_eq!(code_with(env, &guarded("env.AGAIN != 'x'"), &[]), untrusted);
+        assert_eq!(code_with(env, &guarded("env.FIXED == 'yes'"), &[]), None);
+        let env = "env:\n  ARCH: ${{ runner.arch }}\n  OS: ${{ runner.os }}\n";
+        assert_eq!(
+            code_with(env, &guarded("env.ARCH == 'X64'"), &[]),
+            untrusted
+        );
+        assert_eq!(code_with(env, &guarded("env.OS == 'Linux'"), &[]), None);
+        // Not an `if:`, but it decides whether a failure counts.
+        for (value, code) in [
+            ("${{ env.ACT == 'true' }}", untrusted),
+            ("${{ github.actor == 'x' }}", untrusted),
+            ("true", None),
+            ("${{ env.MODE == 'x' }}", None),
+        ] {
+            let step = format!("      - run: exit 1\n        continue-on-error: {value}\n");
+            assert_eq!(code_with("", &step, &[]), code, "{value}");
+        }
+        assert_eq!(
+            code_with("", "      - run: test -z ${{ env.ACT }}\n", &[]),
+            untrusted
+        );
+    }
+
+    #[test]
+    fn a_step_condition_on_needs_is_as_good_as_the_job_behind_it() {
+        let code = |output: &str| {
+            let text = format!("on: pull_request\njobs:\n  setup:\n    runs-on: ubuntu-latest\n    outputs:\n      full: {output}\n    steps:\n      - run: x\n  t:\n    needs: setup\n    runs-on: ubuntu-latest\n    steps:\n      - if: needs.setup.outputs.full == 'true'\n        run: exit 1\n");
+            plan_of(&[("ci.yml", &text)], &settings()).jobs[1]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        assert_eq!(
+            code("${{ github.actor != 'x' }}"),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        assert_eq!(code("${{ steps.a.outputs.b }}"), None);
+    }
+
+    #[test]
+    fn local_actions_are_part_of_the_job() {
+        let uses = "      - uses: ./.github/actions/x\n";
+        let action = |steps: &str| {
+            format!("name: x\nruns:\n  using: composite\n  steps:\n{steps}      shell: bash\n")
+        };
+        let code = |text: &str| code_with("", uses, &[("./.github/actions/x/action.yml", text)]);
+        assert_eq!(code(&action("    - run: echo hi\n")), None);
+        assert_eq!(
+            code(&action(
+                "    - if: github.actor != 'a'\n      run: exit 1\n"
+            )),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        assert_eq!(
+            code_with("", uses, &[]),
+            Some(reason::UNTRUSTED_CONTEXT),
+            "an action nobody can read"
+        );
+        // An untrusted value handed over as an input.
+        let with = format!("{uses}        with: {{who: \"${{{{ github.actor }}}}\"}}\n");
+        let by_input = action("    - if: inputs.who != 'a'\n      run: exit 1\n");
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        let with = format!("{uses}        with: {{who: \"${{{{ runner.arch }}}}\"}}\n");
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        // Actions that use each other do not go round for ever.
+        let round = action("    - uses: ./.github/actions/x\n");
+        assert_eq!(code(&round), None);
+    }
+
+    #[test]
+    fn history_needs_a_full_checkout() {
+        let diff = "      - run: git diff --name-only origin/develop...HEAD\n";
+        assert_eq!(code_with("", diff, &[]), Some(reason::UNTRUSTED_CONTEXT));
+        let full =
+            format!("      - uses: actions/checkout@v4\n        with: {{fetch-depth: 0}}\n{diff}");
+        assert_eq!(code_with("", &full, &[]), None);
+        let text = |steps: &str| {
+            format!(
+                "on: pull_request\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+            )
+        };
+        assert!(plan_of(&[("ci.yml", &text(&full))], &settings()).reads_history);
+        assert!(
+            !plan_of(
+                &[("ci.yml", &text("      - run: git status\n"))],
+                &settings()
+            )
+            .reads_history
+        );
+    }
+
+    /// A job that decides from a diff whether another one applies: the
+    /// answer proves nothing when the diff cannot be the same on GitHub.
+    #[test]
+    fn a_changed_files_job_decides_only_with_full_history() {
+        let gate = |checkout: &str| {
+            let text = format!("on: pull_request\njobs:\n  changes:\n    runs-on: ubuntu-latest\n    steps:\n{checkout}      - run: git diff --name-only origin/develop...HEAD\n  test:\n    needs: changes\n    if: needs.changes.outputs.src == 'true'\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n");
+            let plan = plan_of(&[("ci.yml", &text)], &settings());
+            plan.jobs[1].if_untrusted.is_some()
+        };
+        assert!(gate(""));
+        assert!(!gate(
+            "      - uses: actions/checkout@v4\n        with: {fetch-depth: 0}\n"
+        ));
+    }
+
+    #[test]
+    fn the_runner_variable_uses_its_default() {
+        let text = |label: &str| {
+            format!("on: pull_request\njobs:\n  j:\n    runs-on: ${{{{ vars.CI_RUNNER || '{label}' }}}}\n    steps:\n      - run: x\n")
+        };
+        let code = |label: &str, settings: &Settings| {
+            plan_of(&[("ci.yml", &text(label))], settings).jobs[0]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        let mut s = settings();
+        assert_eq!(code("ubuntu-latest", &s), None);
+        assert_eq!(code("macos-latest", &s), Some(reason::UNSUPPORTED_RUNNER));
+        s.vars.insert("CI_RUNNER".to_string());
+        assert_eq!(code("ubuntu-latest", &s), Some(reason::RUNNER_UNRESOLVED));
+    }
+
+    #[test]
+    fn a_called_workflow_sees_the_secrets_it_is_handed() {
+        let callee = "on: workflow_call\njobs:\n  i:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.TOKEN }}\n";
+        let code = |secrets: &str| {
+            let caller = format!(
+                "on: pull_request\njobs:\n  c:\n    uses: ./.github/workflows/r.yml\n{secrets}"
+            );
+            plan_of(&[("ci.yml", &caller), ("./r.yml", callee)], &settings()).jobs[0]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        assert_eq!(code("    secrets:\n      TOKEN: literal\n"), None);
+        assert_eq!(
+            code("    secrets:\n      OTHER: literal\n"),
+            Some(reason::MISSING_SECRET)
+        );
+        assert_eq!(code("    secrets: inherit\n"), Some(reason::MISSING_SECRET));
+        assert_eq!(
+            code("    secrets:\n      TOKEN: ${{ secrets.MINE }}\n"),
+            Some(reason::MISSING_SECRET)
+        );
+    }
+
+    #[test]
+    fn two_jobs_with_one_name_share_a_container() {
+        let text = |second: &str| {
+            format!("name: CI\non: pull_request\njobs:\n  a:\n    name: Test\n    runs-on: ubuntu-latest\n    steps: [{{run: x}}]\n  b:\n    name: {second}\n    runs-on: ubuntu-latest\n    steps: [{{run: x}}]\n")
+        };
+        let ambiguous = |second: &str| {
+            plan_of(&[("ci.yml", &text(second))], &settings())
+                .jobs
+                .iter()
+                .all(|job| {
+                    job.preflight
+                        .as_ref()
+                        .is_some_and(|reason| reason.code == reason::AMBIGUOUS_JOB)
+                })
+        };
+        assert!(ambiguous("Test"));
+        assert!(!ambiguous("Test 2"));
     }
 
     #[test]

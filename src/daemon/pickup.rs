@@ -140,7 +140,7 @@ impl Dismissed {
 /// commit of the removed entry, when the branch cannot be resolved). The
 /// caller holds the state lock.
 pub fn dismiss(ctx: &Context, branch: &str, queued_commit: &str) -> Result<()> {
-    let git = ctx.git_in(&ctx.repo.common_dir);
+    let git = ctx.shared_git();
     let commit = git
         .resolve_branch(branch)
         .unwrap_or_else(|_| queued_commit.to_string());
@@ -209,7 +209,7 @@ pub fn run(ctx: &Context, seen: &mut Seen) -> Result<Vec<Event>> {
     }
     // In the shared git directory: independent of what is checked out
     // where the runner was started.
-    let git = ctx.git_in(&ctx.repo.common_dir);
+    let git = ctx.shared_git();
     let branches = git.list_branches(patterns)?;
     let queue = Queue::open(ctx)?;
     let entries: HashMap<String, Entry> = queue

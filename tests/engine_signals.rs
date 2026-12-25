@@ -112,7 +112,7 @@ impl Setup {
     }
 
     fn scratch_dirs(&self) -> Vec<PathBuf> {
-        std::fs::read_dir(self.repo.state_dir().join("worktrees"))
+        std::fs::read_dir(self.repo.scratch_root())
             .into_iter()
             .flatten()
             .flatten()

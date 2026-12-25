@@ -94,6 +94,15 @@ pub fn event_payload(settings: &Settings) -> String {
     payload.to_string()
 }
 
+/// Where `setup-python`, `setup-node` and the like put what they install.
+///
+/// act mounts one volume for it (`act-toolcache`) into every job of every
+/// repository, and leaves it there. A package one job installs with pip or
+/// `npm i -g` is then simply there for the next one, which is green without
+/// having asked for it; two jobs that install at the same time break each
+/// other. This path is not a mount: it belongs to the job's container.
+const TOOL_CACHE: &str = "/opt/git-land/toolcache";
+
 /// The arguments after the binary. No secret value is ever part of them.
 pub fn act_args(
     settings: &Settings,
@@ -109,7 +118,17 @@ pub fn act_args(
         "--rm".into(),
         format!("--pull={}", settings.pull).into(),
         "--action-offline-mode".into(),
+        // act would load a committed `.env` into every job and run
+        // workflows in subdirectories; GitHub does neither.
+        "--env-file".into(),
+        "/dev/null".into(),
+        "--no-recurse".into(),
     ];
+    // The second name is the one setup-python prefers.
+    for name in ["RUNNER_TOOL_CACHE", "AGENT_TOOLSDIRECTORY"] {
+        args.push("--env".into());
+        args.push(format!("{name}={TOOL_CACHE}").into());
+    }
     // The whole map, not only the config's part: what act reads from an
     // actrc and what preflight believes must never differ.
     for (label, image) in &settings.platforms {
@@ -174,19 +193,7 @@ impl MachineLock {
         if let Some(path) = std::env::var_os(ENV_MACHINE_LOCK).filter(|v| !v.is_empty()) {
             return PathBuf::from(path);
         }
-        let cache = std::env::var_os("XDG_CACHE_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                let home = PathBuf::from(std::env::var_os("HOME").filter(|v| !v.is_empty())?);
-                Some(if cfg!(target_os = "macos") {
-                    home.join("Library/Caches")
-                } else {
-                    home.join(".cache")
-                })
-            })
-            .unwrap_or_else(std::env::temp_dir);
-        cache.join("git-land").join("act.lock")
+        crate::state::cache_dir().join("act.lock")
     }
 
     /// Wait until no other check on this machine runs `act`, at most
@@ -543,7 +550,7 @@ pub fn run(
                 // behind, and one that was being created appears late.
                 // Not only after a SIGKILL: an act that obeys SIGTERM
                 // does not always get to remove what it started.
-                let sweep = super::containers::sweep_run(workdir);
+                let sweep = super::containers::sweep_run(workdir, timed_out);
                 if !sweep.confirmed_clean {
                     eprintln!(
                         "git-land: warning: cannot confirm that the stopped act run left no container behind: {}",
@@ -652,6 +659,13 @@ mod tests {
                 "--rm",
                 "--pull=false",
                 "--action-offline-mode",
+                "--env-file",
+                "/dev/null",
+                "--no-recurse",
+                "--env",
+                "RUNNER_TOOL_CACHE=/opt/git-land/toolcache",
+                "--env",
+                "AGENT_TOOLSDIRECTORY=/opt/git-land/toolcache",
                 "-P",
                 "ubuntu-latest=node:22",
                 "-s",

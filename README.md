@@ -17,8 +17,9 @@ limits. The design is described in [`plans/`](plans/git-land-00-overview.md).
 ## Build and install
 
 ```sh
-cargo build --release
-cargo install --path .        # puts git-land in ~/.cargo/bin
+cargo install --locked --git https://github.com/vincentbrand/git-land   # puts git-land in ~/.cargo/bin
+# or from a checkout of the source:
+cargo install --locked --path .
 ```
 
 Git runs any program called `git-land` on the `PATH` as `git land`:
@@ -45,7 +46,7 @@ repository; all worktrees share one state directory, `<git-common-dir>/land/`.
 | `git land remove <branch>` | Take a branch out of the queue |
 | `git land status [<branch>] [--json]` | Queue, verdicts, batch pool, trigger progress, batches and their PRs |
 | `git land work [--once] [--max <n>]` | Check what is queued, once. Hidden from `-h`; `git land run` does this continuously |
-| `git land go [--dry-run] [--json]` | Close the batch now and hand it to GitHub: one push, one PR. Without `--dry-run` it also runs one handoff step (sends what is ready, follows open PRs). Needs `git land init` (the pre-push gate) and a logged-in `gh` |
+| `git land go [--dry-run] [--json]` | Close the batch now and hand it to GitHub: one push, one PR. Without `--dry-run` it also runs one handoff step (sends what is ready, follows open PRs). Needs `git land init` (the pre-push gate) and a logged-in `gh`. With `handoff.auto_merge` one batch is on GitHub at a time: while one is undecided the branches stay in the pool |
 | `git land retry <batch>` | A batch that failed on GitHub (or whose PR was closed) is given up; its branches are checked again where they moved, assembled into a new batch with a new PR, and the old PR is closed with a pointer to it |
 | `git land split <batch>` | A batch that failed on GitHub is given up; each branch goes to GitHub as its own PR (labelled `handoff.regular_label`) and the batch PR is closed with a list of them |
 | `git land run [--once \| --max-iterations <n>] [--poll-ms <ms>]` | Background runner: picks up `watch.branches`, checks, batches, hands off and follows the PRs, until stopped (SIGTERM / Ctrl-C). One per repository. `--once` does one full round and exits |
@@ -73,18 +74,23 @@ itself:
 1. **Pickup.** Local branches matching `watch.branches` (for example
    `agent/*`) are queued once their tip has been the same commit for
    `watch.settle_seconds`, so half-finished work is not checked while an
-   agent is still committing. Never the target branch, never `land/*`. A
+   agent is still committing. A queued branch that moves waits the same
+   time again; `git land add` does not wait. Never the target branch, never `land/*`. A
    branch whose commit was already handled (green, red, landed, sent as a
    regular PR) is not queued again until it moves; a branch whose tip is
    already contained in the target is not queued at all. A deleted branch
    leaves the queue. A branch taken out with `git land remove` stays
    out until it moves to another commit or is added by hand.
 2. **Check.** Queued entries are checked with `act`, `act.concurrency` at a
-   time, each in its own scratch checkout.
+   time, each in its own scratch checkout. While Docker is not running
+   nothing is checked and everything stays queued; it goes on by itself
+   when Docker is back.
 3. **Trigger.** The batch triggers are evaluated on every change and on
    every tick, so `batch.max_age_hours` fires even when nothing happens.
 4. **Handoff.** Ready batches and unknown branches get their PR; open PRs
-   are followed every `watch.poll_seconds` until GitHub has answered.
+   are looked at once a minute until GitHub has answered, and every five
+   minutes when only a person can move them. When GitHub refuses because
+   of too many requests it is left alone for 15 minutes or more.
 5. **Recovery.** On start it removes leftover scratch checkouts, ends `act`
    processes a killed runner left running, re-queues interrupted checks,
    discards half-assembled batches and resumes open PRs. It can be killed
@@ -92,7 +98,8 @@ itself:
 
 Settings are read again on every tick: an edit of `.git-land.toml` or
 `config.local.toml` applies without a restart (a file that does not parse
-is logged and the previous settings stay in use). `git land status`,
+is logged and the previous settings stay in use, and so do they when an
+old branch without `.git-land.toml` is checked out). `git land status`,
 `add`, `go` and the other commands work while the runner is up.
 
 On SIGTERM or Ctrl-C it stops cleanly: the running `act` is ended, the
@@ -110,7 +117,8 @@ another git-land on the machine, or the leftover `act` of one that was
 killed, holds the machine-wide act lock. An error that repeats is logged at its 1st,
 2nd, 4th, 8th ... occurrence and retried with a growing pause (up to five
 minutes). At 5 MiB the file is renamed to `runner.log.1` and a new one is
-started.
+started. The full output of every check is next to it (`check-*.log`) for 14
+days, and longer while `git land status` still points to it.
 
 **Service.** `git land run --install` writes
 `~/Library/LaunchAgents/com.git-land.<repo>.<hash>.plist` (macOS) or
@@ -120,8 +128,10 @@ runs the binary by its absolute path in the repository's main checkout,
 is restarted when it fails, and gets a `PATH` with the directories where
 `git`, `docker`, `act` and `gh` were found at install time; install it
 again after moving one of them or the binary. What the service manager
-captures of stdout and stderr is in `logs/runner.stdout.log` and
-`logs/runner.stderr.log`. With `GIT_LAND_SERVICE_DIR=<dir>` the file is
+captures of stdout and stderr is in `~/Library/Logs/git-land/<hash>/`
+(macOS) or in `<git-common-dir>/land/logs/` (Linux). `--install` warns
+about folders macOS protects and about variables such as `GH_TOKEN` that a
+service does not get. `git land status` says whether a runner is alive. With `GIT_LAND_SERVICE_DIR=<dir>` the file is
 written there and nothing is loaded; `GIT_LAND_SERVICE_NO_LOAD=1` writes
 to the usual place without calling `launchctl` / `systemctl`. Both print
 the command that loads it.
@@ -171,14 +181,26 @@ the differences it knows of:
   `event.pull_request.{head,base}.repo.full_name` / `head.repo.fork`. A
   job with a step `if:` on anything else (`github.actor`, labels,
   `head_ref`, ...), or that reads a `github.event.*` field the local event
-  lacks, is **unknown** (`untrusted-context`), never green. A script that
-  reads `$GITHUB_ACTOR` or the event file itself cannot be seen.
+  lacks, is **unknown** (`untrusted-context`), never green. So is a job
+  that reads the branch name (`head_ref`, `ref_name`), that has a step
+  `if:` on `env.ACT`, `runner.arch` or an `env` entry computed from such a
+  value, or whose local composite action does any of this. A program or a
+  script file that reads `$GITHUB_ACTOR`, `$ACT` or the event file itself
+  cannot be seen.
+- **History.** GitHub checks out one commit unless a job asks for
+  `fetch-depth: 0`; locally the whole history is there, but no remote and
+  no tags. A job whose steps run `git fetch`, `git describe`,
+  `git diff HEAD^`, or read older commits without `fetch-depth: 0`, is
+  unknown. Git commands inside script files are not seen.
+- **Processor.** On Apple silicon jobs run on arm64 Linux, on GitHub and
+  most other runners on x64. Green here does not show that x64-only code
+  or images work.
 - **Results belong to the tree, not the commit.** A result is kept per
   tree and settings and reused for any commit with the same content. A job
-  that depends on commit history or metadata (commit-message lint, DCO,
-  `git describe`, a diff against the base branch) is therefore not run
-  again for a merge commit with the same tree. Set `[act] cache = false`
-  in a repository with such jobs.
+  whose steps read the history (`git log`, a diff against the base
+  branch) is not kept. When a script file or a tool does the reading
+  (commit-message lint, DCO), git-land cannot see it: set
+  `[act] cache = false` in a repository with such jobs.
 - **Flaky jobs.** When two real runs of the same tree disagree (red, then
   green, or the reverse), nothing is kept for that tree any more: every
   later check runs, and a green job that was red before is marked `flaky`.

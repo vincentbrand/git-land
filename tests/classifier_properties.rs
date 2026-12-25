@@ -624,6 +624,68 @@ fn exit_status_and_result_lines_must_agree() {
     );
 }
 
+/// Seen on a real repository: every job succeeded, then Docker took more
+/// than a minute to answer act's cleanup and act exited 1.
+#[test]
+fn a_failed_cleanup_does_not_take_a_proven_success_away() {
+    const CLEANUP: &str = "Error: Error occurred running finally: Error occurred running finally: Get \"http://%2Fvar%2Frun%2Fdocker.sock/v1.54/volumes\": context deadline exceeded (original error: <nil>) (original error: <nil>)\n";
+    let pass = Fixture::load("pass");
+    let jobs = without_preflight(&pass.plan().jobs);
+    let judge = |jobs: &[PlannedJob], stdout: &str, stderr: &str| {
+        let outcomes = strict(jobs, &out(stdout, stderr, 1));
+        (
+            status_str(outcomes[0].status),
+            code(&outcomes[0]).to_string(),
+        )
+    };
+    let outcomes = strict(&jobs, &out(&pass.stdout, CLEANUP, 1));
+    assert_eq!(greens(&outcomes).len(), jobs.len());
+
+    // Anything that is not exactly that stays unknown.
+    let mismatch = ("unknown", "exit-code-mismatch".to_string());
+    let original = CLEANUP.replacen("<nil>", "exit status 3", 1);
+    assert_eq!(judge(&jobs, &pass.stdout, &original), mismatch);
+    let two = format!("{CLEANUP}Error: something else\n");
+    assert_eq!(judge(&jobs, &pass.stdout, &two), mismatch);
+    // Another act run on the same volumes: the wrong files may have been
+    // tested. This is what the recorded collision printed.
+    let collision = Fixture::load("collide-first").stderr;
+    assert!(collision.contains("(original error: <nil>)"));
+    assert_ne!(judge(&jobs, &pass.stdout, &collision).0, "green");
+    let trailing = CLEANUP.replace("<nil>)\n", "<nil>) and more\n");
+    assert_eq!(judge(&jobs, &pass.stdout, &trailing), mismatch);
+    // A `post:` step that failed is not a cleanup.
+    let post = pass.stdout.replacen(
+        "\"stepResult\":\"success\"",
+        "\"stage\":\"Post\",\"stepResult\":\"failure\"",
+        1,
+    );
+    assert_ne!(post, pass.stdout);
+    assert_ne!(judge(&jobs, &post, CLEANUP).0, "green");
+    let bare = "Error: Error occurred running finally: gone\n";
+    assert_eq!(judge(&jobs, &pass.stdout, bare), mismatch);
+    // A job cannot fake it: only act's own stderr is read.
+    let printed = format!(
+        "{}{}\n",
+        pass.stdout,
+        serde_json::json!({"job": "Spike CI/build", "jobID": "build", "level": "debug",
+            "matrix": {}, "raw_output": true, "msg": CLEANUP})
+    );
+    assert_eq!(judge(&jobs, &printed, ""), mismatch);
+    // No proof of success, no green: the last line of the job is missing.
+    let cut: String = pass
+        .stdout
+        .lines()
+        .filter(|line| !line.contains("jobResult"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(judge(&jobs, &cut, CLEANUP).0, "green");
+    // A red job stays red.
+    let fails = Fixture::load("test-fails");
+    let jobs = without_preflight(&fails.plan().jobs);
+    assert_eq!(judge(&jobs, &fails.stdout, CLEANUP).0, "red");
+}
+
 #[test]
 fn stderr_errors_make_the_whole_run_unknown() {
     let pass = Fixture::load("pass");
@@ -969,7 +1031,7 @@ fn hazard_14_files_that_are_not_in_the_commit() {
     // refuses such a directory before running:
     // tests/engine_api.rs, `a_dirty_checkout_is_an_error_not_a_verdict`.
     assert_eq!(
-        of(&final_outcomes("context-worktree-detached"), "ci.yml/ctx"),
+        of(&output_only("context-worktree-detached"), "ci.yml/ctx"),
         ("green", "passed")
     );
 }

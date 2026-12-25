@@ -191,7 +191,7 @@ Each line is written with one `write` on an `O_APPEND` descriptor under an exclu
 
 # gh stand-in
 
-`tests/standins/gh` is an executable Python script (Python 3.9+, standard library only; a small `sh` header finds `python3` even on a PATH that holds nothing but `git`) that takes the arguments real `gh` takes and answers the way real `gh` 2.x answers, without the network. Tests set `handoff.gh_binary` to its path. It is a fake GitHub with one repository: pull requests, labels, check results and merges.
+`tests/standins/gh` is an executable Python script (Python 3.9+, standard library only; a small `sh` header finds `python3` even on a PATH that holds nothing but `git`) that takes the arguments real `gh` takes and answers the way real `gh` 2.x answers, without the network. Tests set `handoff.gh_binary` to its path. It is a fake GitHub with one repository (and, where a test needs them, pull requests of others): pull requests, labels, check results and merges.
 
 Self-tests: `cargo test --test gh_standin`.
 
@@ -212,18 +212,18 @@ Files in the state directory:
 
 ## Commands
 
-Flags are accepted in the long and the short form, as `--flag value` and `--flag=value`. `-R/--repo` is accepted and ignored. An unknown flag ends with `unknown flag: --x` and exit 1; an unsupported command with exit 2.
+Flags are accepted in the long and the short form, as `--flag value` and `--flag=value`. `-R/--repo` chooses the repository (`[HOST/]OWNER/REPO`), then `GH_REPO`, then `script.default_repo`, then `script.repo`; an unknown one is gh's `Could not resolve to a Repository`. An unknown flag ends with `unknown flag: --x` and exit 1; an unsupported command with exit 2.
 
 | Command | Behaviour |
 |---|---|
 | `--version` | `gh version 2.106.0 (stand-in ...)`. Works without `GH_STANDIN_DIR`. |
 | `auth status` | Exit 0 and the "Logged in to github.com account ..." block, or exit 1 and "You are not logged into any GitHub hosts ...". |
 | `auth token` | A fake token, or exit 1. |
-| `pr create --base B --head H --title T (--body TEXT \| --body-file FILE \| --body-file -) [--label L]... [--draft]` | Prints the PR URL `https://github.com/<repo>/pull/<n>`. Exit 1 with gh's `a pull request for branch "H" into branch "B" already exists:` plus the URL when an open one exists; `could not add label: 'L' not found` for an unknown label; with a `remote`, gh's "Head ref must be a branch" error when the head is not in the bare repo. |
-| `pr view <n \| url \| branch> --json FIELDS` | Fields: `number, url, state (OPEN/MERGED/CLOSED), title, body, headRefName, headRefOid, baseRefName, labels, mergeCommit ({oid} or null), mergedAt, closedAt, closed, createdAt, updatedAt, isDraft, autoMergeRequest, id`. An unknown field is gh's `Unknown JSON field` error. |
+| `pr create --base B --head H --title T (--body TEXT \| --body-file FILE \| --body-file -) [--label L]... [--draft]` | Prints the PR URL `https://github.com/<repo>/pull/<n>`. Exit 1 with gh's `a pull request for branch "H" into branch "B" already exists:` plus the URL when an open one exists; `could not add label: 'L' not found` for an unknown label; with a `remote`, gh's "Head ref must be a branch" error when the head is not in the bare repo and "No commits between" when the base contains it already. |
+| `pr view <n \| url \| branch> --json FIELDS` | Fields: `number, url, state (OPEN/MERGED/CLOSED), title, body, headRefName, headRefOid, isCrossRepository, baseRefName, labels, mergeCommit ({oid} or null), mergedAt, closedAt, closed, createdAt, updatedAt, isDraft, autoMergeRequest, id, author ({login}, `land-bot` unless `script.prs` says `author`)`. An unknown field is gh's `Unknown JSON field` error. |
 | `pr list [--head H] [--base B] [--state open\|closed\|merged\|all] [--label L] [--limit N] --json FIELDS` | A JSON array, newest first. Default state `open`. |
 | `pr checks <n> --json FIELDS` | Fields: `name, state, bucket, workflow, event, link, startedAt, completedAt, description`. Exit 0 all passed, 8 something pending, 1 something failed or cancelled; exit 1 with `no checks reported on the '<head>' branch` and no stdout when there are none. Each call moves the PR to its next scripted poll. |
-| `pr merge <n> --merge [--auto] [--delete-branch] [--match-head-commit SHA]` | Merges (see below). Only `--merge` is emulated. An already merged PR is exit 0 with "was already merged". |
+| `pr merge <n> (--merge \| --squash) [--auto] [--delete-branch] [--match-head-commit SHA]` | Merges (see below). `--rebase` is not emulated. An already merged PR is exit 0 with "was already merged". |
 | `pr edit <n> [--add-label L] [--remove-label L] [--title T] [--body TEXT \| --body-file F]` | The label must exist. |
 | `pr close <n> [--comment TEXT] [--delete-branch]` | |
 | `label create NAME [--color C] [--description D] [--force]` | Exit 1 "already exists; use `--force`" without `--force`. |
@@ -239,6 +239,10 @@ Every key is optional.
 {
   "repo": "acme/widgets",
   "remote": "/abs/path/to/origin.git",
+  "default_repo": "upstream/widgets",
+  "merge_commits": true,
+  "head_lag": false,
+  "prs": [{"repo": "acme/widgets", "fork": true, "head": "land/batch-1", "headRefOid": "<sha>"}],
   "auth": {"ok": true, "user": "land-bot", "message": "text for the failure"},
   "labels": ["already-there"],
   "checks": [ ...polls for heads no rule matches... ],
@@ -262,6 +266,10 @@ Every key is optional.
 ```
 
 - **`repo`**: used in URLs. Default `standin/repo`.
+- **`default_repo`**: the repository real gh would pick from the clone's remotes when no `--repo` is given (it prefers a remote called `upstream`). Default: `repo`.
+- **`prs`**: pull requests somebody else opened, added to `state.json` once. Keys as there (`number`, `head`, `base`, `headRefOid`, `state`, `url`, ...), plus `repo` (default: this one) and `fork` (the head is in a fork: `isCrossRepository`, and `headRefOid` stays as given). Fork commits must be in the bare repository to be merged.
+- **`merge_commits`**: `false` plays a squash-only repository: `pr merge --merge` fails with "Merge commits are not allowed on this repository."
+- **`head_lag`**: `true` plays the moment right after a push: `headRefOid` stays where it was although the branch has moved. A merge looks at the branch itself.
 - **`remote`**: path of the bare repository that plays GitHub's copy. With it, `pr create` requires the head and base branches to exist there, `headRefOid` follows the branch, `pr merge` creates a real merge commit on the base branch (`git merge-tree --write-tree` + `commit-tree`, parents: old base, head) and fails on a conflict or when `--match-head-commit` differs, and `--delete-branch` deletes the head ref. Without it, merges and deletes are only recorded in `state.json` (`mergeCommit` stays null).
 - **`rules`**: the first rule whose `head` glob (`fnmatch`) matches the PR's head branch applies.
   - **`checks`**: a list of polls. A poll is a list of check objects or a map `name -> state`; `[]` means "no checks reported". The first `pr checks` call for a PR sees poll 1, the next poll 2, and so on; the last poll repeats. Each PR has its own counter. `state` is GitHub's word (`SUCCESS`, `FAILURE`, `IN_PROGRESS`, `QUEUED`, `PENDING`, `SKIPPED`, `NEUTRAL`, `CANCELLED`, `TIMED_OUT`, ...); `bucket` is derived from it as real gh does. Optional per check: `workflow` (default `ci`), `event` (`pull_request`), `link`, `description`, `startedAt` (default `2026-01-01T00:00:00Z`), `seconds` (run time, default 60; sets `completedAt`), `completedAt`. Unfinished checks get gh's zero time `0001-01-01T00:00:00Z`.

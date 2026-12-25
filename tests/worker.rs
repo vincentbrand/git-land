@@ -23,6 +23,7 @@ fn limits(concurrency: usize) -> Limits {
     Limits {
         max_checks: None,
         concurrency: Some(concurrency),
+        ..Limits::default()
     }
 }
 
@@ -136,11 +137,10 @@ fn ten_branches_each_end_in_the_expected_state() {
     assert!(summary.recovery.is_empty());
 
     // Every check ran in its own detached scratch worktree at exactly the
-    // queued commit, below the state directory (whose path has a space).
+    // queued commit.
     let calls = fake.calls();
     assert_eq!(calls.len(), 9 + MAX_CHECK_ATTEMPTS as usize);
-    let scratch_root = repo.state_dir().join("worktrees");
-    assert!(scratch_root.to_str().unwrap().contains(' '));
+    let scratch_root = repo.scratch_root();
     let mut seen_dirs = std::collections::HashSet::new();
     for call in &calls {
         assert_eq!(call.head, call.commit);
@@ -185,6 +185,7 @@ fn the_concurrency_limit_is_respected_and_used() {
         &Limits {
             max_checks: Some(4),
             concurrency: Some(2),
+            ..Limits::default()
         },
         &|c, w, s, o| fake.check(c, w, s, o),
     )
@@ -233,6 +234,7 @@ fn once_checks_one_entry_and_leaves_the_rest_queued() {
     let once = Limits {
         max_checks: Some(1),
         concurrency: None,
+        ..Limits::default()
     };
     let summary =
         worker::run_pending_with(&ctx, &once, &|c, w, s, o| fake.check(c, w, s, o)).unwrap();
@@ -246,6 +248,7 @@ fn once_checks_one_entry_and_leaves_the_rest_queued() {
     let none = Limits {
         max_checks: Some(0),
         concurrency: None,
+        ..Limits::default()
     };
     let summary =
         worker::run_pending_with(&ctx, &none, &|c, w, s, o| fake.check(c, w, s, o)).unwrap();
@@ -310,6 +313,7 @@ fn a_green_result_for_a_moved_branch_never_reaches_the_pool() {
     let once = Limits {
         max_checks: Some(1),
         concurrency: None,
+        ..Limits::default()
     };
     let summary =
         worker::run_pending_with(&ctx, &once, &|c, w, s, o| fake.check(c, w, s, o)).unwrap();
@@ -465,7 +469,7 @@ fn a_commit_that_cannot_be_checked_out_ends_as_unknown() {
     add(&repo, "agent/x");
     // Occupy the state directory's `worktrees` path so no scratch
     // worktree can be created.
-    let worktrees = repo.state_dir().join("worktrees");
+    let worktrees = repo.scratch_root();
     std::fs::remove_dir_all(&worktrees).unwrap();
     std::fs::write(&worktrees, "not a directory").unwrap();
 

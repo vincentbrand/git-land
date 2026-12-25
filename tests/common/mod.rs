@@ -125,12 +125,21 @@ impl TestRepo {
         self.common_dir().join("land")
     }
 
+    /// Where scratch checkouts are made: what `<state dir>/worktrees` links
+    /// to, once there is such a link.
+    pub fn scratch_root(&self) -> PathBuf {
+        let link = self.state_dir().join("worktrees");
+        link.canonicalize().unwrap_or(link)
+    }
+
     // ---- git -------------------------------------------------------------
 
     /// The environment every spawned process gets: isolated from the
     /// user's git config, deterministic identity.
     pub fn env(&self) -> Vec<(String, String)> {
         let home = self.root.join("home");
+        // Scratch checkouts are made there; with a space, on purpose.
+        let cache = self.root.join("cache dir");
         [
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -140,6 +149,7 @@ impl TestRepo {
             ("GIT_COMMITTER_NAME", "Test Committer"),
             ("GIT_COMMITTER_EMAIL", "committer@example.invalid"),
             ("HOME", home.to_str().expect("utf-8 temp path")),
+            ("XDG_CACHE_HOME", cache.to_str().expect("utf-8 temp path")),
             ("LC_ALL", "C"),
         ]
         .into_iter()

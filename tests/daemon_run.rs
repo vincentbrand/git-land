@@ -173,7 +173,10 @@ fn settle_time_zero_picks_up_at_once_and_a_settings_edit_applies_without_restart
     // at its 1st, 2nd, 4th, 8th ... occurrence, not at every one.
     let errors = rig.log_events("error");
     assert!(
-        errors.iter().all(|line| line.contains(" stage=config ")),
+        // `config-file`: the file is gone, its last settings stay in use.
+        errors
+            .iter()
+            .all(|line| line.contains(" stage=config ") || line.contains(" stage=config-file ")),
         "{}",
         rig.log()
     );

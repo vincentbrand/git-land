@@ -48,6 +48,10 @@
 //! The text output shows the same below the table:
 //! `triggers:  commits 7/20, lines 215/500, age 1h12m/6h`.
 //!
+//! `runner` says whether a background runner is alive for this repository:
+//! `pid`, `since`, `version`, or null. `docker_down` is null, or `since`
+//! and `reason` while nothing is checked because Docker is not running.
+//!
 //! Plan 05 adds the GitHub side. Every entry and every batch has four more
 //! keys, all `null` while nothing was handed off for it: `pr_number`,
 //! `pr_url`, `handoff` (the handoff's status: `recorded`, `pushed`,
@@ -66,6 +70,8 @@ use crate::batch::{self, Batch, MemberOutcome, Progress};
 use crate::cli::StatusArgs;
 use crate::clock::format_rfc3339;
 use crate::context::Context;
+use crate::daemon::{self, RunnerStatus};
+use crate::docker;
 use crate::error::{Error, Result};
 use crate::handoff::orchestrate::{self, PrView};
 use crate::queue::{Entry, Queue, State};
@@ -74,13 +80,15 @@ pub fn run(ctx: &Context, args: &StatusArgs) -> Result<ExitCode> {
     let now = ctx.clock.now();
     // Looking at a repository that has no queue yet must not create one.
     let mut prs = PrViews::default();
+    let mut outage = None;
     let (entries, pool) = if ctx.state().db_path().is_file() {
         let queue = Queue::open(ctx)?;
         let stale = {
             let _lock = ctx.lock()?;
-            queue.requeue_stale(&ctx.git())?
+            queue.requeue_stale(&ctx.shared_git())?
         };
         super::add::report_stale(&stale, None);
+        outage = docker::outage(queue.conn())?;
         // Plan 04: the pool, the triggers and the batches. Only read when
         // the whole queue is shown.
         let pool = match &args.branch {
@@ -157,6 +165,16 @@ pub fn run(ctx: &Context, args: &StatusArgs) -> Result<ExitCode> {
                 value["pool"] = pool;
                 value["triggers"] = triggers;
                 value["batches"] = batches;
+                value["runner"] = json!(daemon::runner_status(ctx)?.map(|runner| {
+                    json!({
+                        "pid": runner.pid,
+                        "since": format_rfc3339(runner.since),
+                        "version": runner.version,
+                    })
+                }));
+                value["docker_down"] = json!(outage.as_ref().map(|outage| {
+                    json!({"since": format_rfc3339(outage.since), "reason": outage.why})
+                }));
                 print_json(&value)?;
             } else {
                 print_table(&entries, now);
@@ -164,10 +182,38 @@ pub fn run(ctx: &Context, args: &StatusArgs) -> Result<ExitCode> {
                     print_pool(pool, now, &prs);
                 }
                 print_pull_requests(&entries, &prs);
+                println!("{}", runner_line(daemon::runner_status(ctx)?.as_ref(), now));
+                if let Some(outage) = &outage {
+                    println!(
+                        "docker:    not running for {}; nothing is checked until it is ({})",
+                        age(now - outage.since),
+                        outage.why
+                    );
+                }
             }
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Is anybody working on the queue?
+fn runner_line(runner: Option<&RunnerStatus>, now: i64) -> String {
+    let Some(runner) = runner else {
+        return "runner:    not running (`git land run` starts one)".to_string();
+    };
+    let mut line = format!(
+        "runner:    running for {} (pid {})",
+        age(now - runner.since),
+        runner.pid
+    );
+    let own = env!("CARGO_PKG_VERSION");
+    if !runner.version.is_empty() && runner.version != own {
+        line.push_str(&format!(
+            "; it is version {} and this is {own}: restart it",
+            runner.version
+        ));
+    }
+    line
 }
 
 /// How many batches `status` lists (the newest).

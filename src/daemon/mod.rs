@@ -58,7 +58,17 @@
 //! The config (`.git-land.toml` and the local override) is read again at
 //! the start of every iteration and of every lane pass: an edit applies
 //! without a restart. A config that does not parse is logged and the last
-//! good one stays in use.
+//! good one stays in use. So do the settings of a `.git-land.toml`
+//! that is not there any more, because an old branch was checked out
+//! ([`Config::load_remembered`]). A runner that was started in a linked
+//! worktree goes on in the main checkout when that worktree is removed.
+//! When the repository itself is gone the process ends.
+//!
+//! # GitHub's limits
+//!
+//! Open pull requests are looked at on an interval of their own and not on
+//! every step, and a refusal for too many requests stops the handoff for a
+//! while; see [`pace`].
 //!
 //! # Errors
 //!
@@ -88,9 +98,11 @@
 //! lock, the `act` process groups started by this process get SIGTERM
 //! (SIGKILL after `GIT_LAND_ACT_KILL_GRACE_SECONDS`, default 10), the
 //! entries this process was checking go back to `queued` without the
-//! interrupted check counting as an attempt, the scratch checkouts of
-//! this process are removed, any other child still running (`gh`, `git`)
-//! gets SIGTERM, and the process exits 0. A check that was interrupted
+//! interrupted check counting as an attempt, any other child still running
+//! (`gh`, `git`) gets SIGTERM, the scratch checkouts of this process are
+//! removed once no thread works in one any more ([`crate::git::gate`]; if
+//! that takes too long the next start removes them), and the process
+//! exits 0. A check that was interrupted
 //! stores nothing. A half-assembled batch is left for
 //! [`crate::batch::recover`] at the next start.
 //!
@@ -124,10 +136,11 @@
 //! [`journal`] for the events about entries, batches and handoffs. The
 //! runner's own events: `start`, `stop`, `stopping`, `pickup`, `waiting`,
 //! `cleanup`, `requeue`, `check`, `warning`, `handoff-note`, `error`,
-//! `recovered`.
+//! `recovered`, `assembly` (what the trigger lane is about to do).
 
 pub mod journal;
 pub mod log;
+pub mod pace;
 pub mod pickup;
 pub mod service;
 
@@ -149,12 +162,14 @@ use crate::config::Config;
 use crate::context::Context;
 use crate::engine::{self, CheckOptions, CheckResult};
 use crate::error::{Error, Result};
+use crate::git::gate;
 use crate::queue::{short, Claim, Queue, Release, State};
 use crate::worker::{self, Limits, Outcome};
 use crate::worktree::{self, Owner};
 
 use journal::Journal;
 use log::Logger;
+use pace::Pace;
 use pickup::Seen;
 
 /// Names a file whose content is the current time; see the module
@@ -183,6 +198,10 @@ const ENV_KILL_GRACE_SECONDS: &str = "GIT_LAND_ACT_KILL_GRACE_SECONDS";
 /// How long a handoff step in flight gets to finish at shutdown.
 const HANDOFF_GRACE: Duration = Duration::from_secs(10);
 
+/// How long threads that work in a scratch checkout get to come out of it
+/// at shutdown.
+const SCRATCH_GRACE: Duration = Duration::from_secs(5);
+
 /// Seconds a check (or the final run of a batch) may be in flight with
 /// no `act` process of this runner running before the log says so.
 pub const ENV_CHECK_STALL_SECONDS: &str = "GIT_LAND_CHECK_STALL_SECONDS";
@@ -195,10 +214,13 @@ mod seam {
     use crate::context::Context;
     use crate::error::Result;
     use crate::handoff::orchestrate::StepReport;
+    use crate::handoff::Handoff;
 
     /// What one handoff step has to say to the log.
     #[derive(Debug, Default)]
     pub struct Step {
+        /// The PRs that were looked at: number and what GitHub said.
+        pub followed: Vec<(u64, &'static str)>,
         /// Events that happen once: held entries, failed batches, drift,
         /// closed PRs, re-checks. (New PRs, merges and landed entries
         /// are in the journal; "still waiting" is not an event.)
@@ -213,19 +235,27 @@ mod seam {
     }
 
     /// One idempotent handoff step: reconcile, ready batches, regular PRs
-    /// for unknown branches, following open PRs.
-    pub fn step(ctx: &Context) -> Result<Step> {
-        let report = crate::handoff::step(ctx)?;
+    /// for unknown branches, following those open PRs for which
+    /// `follow_now` answers true.
+    pub fn step(ctx: &Context, follow_now: &dyn Fn(&Handoff) -> bool) -> Result<Step> {
+        let report = crate::handoff::step_paced(ctx, follow_now, &super::guarded_check)?;
+        let followed = report
+            .followed
+            .iter()
+            .filter_map(|item| Some((item.pr_number?, item.outcome)))
+            .collect();
         let once = StepReport {
             failed: report.failed,
             held: report.held,
             rechecks: report.rechecks,
             drift: report.drift,
             closed_prs: report.closed_prs,
+            rebuilt: report.rebuilt,
             deleted_branches: report.deleted_branches,
             ..StepReport::default()
         };
         Ok(Step {
+            followed,
             notes: once.lines(),
             blocked: report.blocked,
             warnings: report.warnings,
@@ -421,6 +451,7 @@ struct Shared {
     clock: Mutex<Clock>,
     clock_file: Option<PathBuf>,
     log: Logger,
+    pace: Mutex<Pace>,
     troubles: Mutex<HashMap<&'static str, Trouble>>,
     /// Iterations are counted: no backoff, every stage runs every time.
     bounded: bool,
@@ -554,11 +585,34 @@ impl Shared {
     /// time as it is now.
     fn context(&self) -> Context {
         let clock = self.read_clock();
-        let repo = &self.base.repo;
-        let config = match Config::load(&repo.worktree_root, &repo.state_dir) {
-            Ok(config) => {
+        let mut repo = self.base.repo.clone();
+        if repo.worktree_root.is_dir() {
+            self.ok("checkout");
+        } else {
+            let main = service::main_checkout(&repo);
+            let instead = if main.is_dir() {
+                main
+            } else {
+                repo.common_dir.clone()
+            };
+            self.complain(
+                "checkout",
+                &format!(
+                    "{}, where the runner was started, is gone; it goes on in {}",
+                    repo.worktree_root.display(),
+                    instead.display()
+                ),
+            );
+            repo.worktree_root = instead;
+        }
+        let config = match Config::load_remembered(&repo.worktree_root, &repo.state_dir) {
+            Ok((config, note)) => {
                 *guard(&self.config) = config.clone();
                 self.ok("config");
+                match note {
+                    Some(note) => self.complain("config-file", &note),
+                    None => self.ok("config-file"),
+                }
                 config
             }
             Err(err) => {
@@ -570,7 +624,7 @@ impl Shared {
             }
         };
         Context {
-            repo: repo.clone(),
+            repo,
             config,
             clock,
         }
@@ -693,7 +747,21 @@ fn spawn_lane(
 
 /// One pass of the check lane.
 fn check_pass(shared: &Shared, ctx: &Context) -> Result<()> {
-    let summary = worker::run_pending_with(ctx, &Limits::default(), &guarded_check)?;
+    let limits = Limits {
+        settle_seconds: ctx.config.watch.settle_seconds,
+        ..Limits::default()
+    };
+    let summary = worker::run_pending_with(ctx, &limits, &guarded_check)?;
+    match &summary.docker_down {
+        Some(outage) => shared.complain(
+            "docker",
+            &format!(
+                "Docker is not running: nothing is checked and everything stays queued until it is ({})",
+                outage.why
+            ),
+        ),
+        None => shared.ok("docker"),
+    }
     let recovery = &summary.recovery;
     for branch in &recovery.requeued {
         shared.event(
@@ -760,7 +828,44 @@ fn trigger_pass(_shared: &Shared, ctx: &Context) -> Result<()> {
 
 /// One pass of the handoff lane: one step of plan 05.
 fn handoff_pass(shared: &Shared, ctx: &Context) -> Result<()> {
-    let step = seam::step(ctx)?;
+    // Asked for before GitHub refused.
+    if !shared.bounded && guard(&shared.pace).quiet(Instant::now()) {
+        return Ok(());
+    }
+    let follow_now = |handoff: &crate::handoff::Handoff| {
+        // Counted iterations look every time, like everything they do.
+        shared.bounded
+            || handoff.pr_number.is_none_or(|number| {
+                guard(&shared.pace).look(number, handoff.status, Instant::now())
+            })
+    };
+    let step = seam::step(ctx, &follow_now);
+    let refusal = match &step {
+        Ok(step) => step
+            .warnings
+            .iter()
+            .chain(&step.blocked)
+            .find(|text| pace::is_rate_limit(text))
+            .cloned(),
+        Err(err) => Some(err.to_string()).filter(|text| pace::is_rate_limit(text)),
+    };
+    if let Some(why) = refusal {
+        let wait = guard(&shared.pace).refused(Instant::now());
+        shared.complain(
+            "github-rate-limit",
+            &format!(
+                "GitHub refuses more requests for now; it is left alone for {} minutes ({why})",
+                wait.as_secs() / 60
+            ),
+        );
+    } else if step.as_ref().is_ok_and(|step| !step.followed.is_empty()) {
+        guard(&shared.pace).answered();
+        shared.ok("github-rate-limit");
+    }
+    let step = step?;
+    for (number, outcome) in &step.followed {
+        guard(&shared.pace).found(*number, outcome, Instant::now());
+    }
     for note in &step.notes {
         shared.event("handoff-note", &[("message", note)]);
     }
@@ -842,10 +947,21 @@ pub fn run(ctx: &Context, options: &RunOptions) -> Result<ExitCode> {
         clock: Mutex::new(ctx.clock.clone()),
         clock_file,
         log: Logger::new(&state.logs_dir()),
+        pace: Mutex::new(Pace::from_env()),
         troubles: Mutex::new(HashMap::new()),
         bounded: options.max_iterations.is_some(),
         poll_override: options.poll_ms.map(Duration::from_millis),
     });
+    {
+        // What an assembly is about to do. Without this a fetch that hangs
+        // would leave no trace at all.
+        let shared = Arc::downgrade(&shared);
+        batch::set_notice(move |text| {
+            if let Some(shared) = shared.upgrade() {
+                shared.event("assembly", &[("message", text)]);
+            }
+        });
+    }
     // Before the first line, so it carries the right time.
     let first = shared.context();
     shared.event(
@@ -888,6 +1004,15 @@ pub fn run(ctx: &Context, options: &RunOptions) -> Result<ExitCode> {
         }
         if options.max_iterations.is_some_and(|max| iterations >= max) {
             break;
+        }
+        if !ctx.repo.common_dir.join("HEAD").is_file() {
+            // Moved or deleted. Going on would create its state directory
+            // again; the service manager may try later.
+            eprintln!(
+                "git-land: {} is gone; the runner stops. If the repository was moved, run `git land run --install` in its new place",
+                ctx.repo.common_dir.display()
+            );
+            std::process::exit(i32::from(crate::exit::ERROR));
         }
         runner.iteration();
         iterations += 1;
@@ -1080,6 +1205,9 @@ impl Runner {
     /// work and every [`IDLE_HANDOFF_TICKS`] iterations. With counted
     /// iterations the step is waited for; false when a stop came first.
     fn handoff(&mut self, ctx: &Context, force: bool) -> bool {
+        if !self.shared.bounded && guard(&self.shared.pace).quiet(Instant::now()) {
+            return true;
+        }
         let due = force
             || self.shared.bounded
             || self.since_handoff >= IDLE_HANDOFF_TICKS
@@ -1173,6 +1301,9 @@ impl Runner {
     /// process ends under them.
     fn shutdown(&mut self) -> ! {
         let shared = Arc::clone(&self.shared);
+        // No thread starts anything in a scratch checkout any more, and
+        // one that is in a git command there does not go on after it.
+        gate::close();
         shared.event("stopping", &[("signal", signals::name())]);
         let ctx = shared.context();
         // A handoff step in flight gets a moment to finish what it is
@@ -1237,14 +1368,6 @@ impl Runner {
                 &[("stage", "shutdown"), ("message", &err.to_string())],
             );
         }
-        let prefix = format!("w-{token}-");
-        if let Ok(entries) = std::fs::read_dir(ctx.state().worktrees_dir()) {
-            for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().starts_with(&prefix) {
-                    let _ = std::fs::remove_dir_all(entry.path());
-                }
-            }
-        }
         // Whatever else this process started and nobody waits for any
         // more (a `gh` or `git` that hangs).
         for child in children().into_iter().filter(|child| !child.zombie) {
@@ -1254,6 +1377,29 @@ impl Runner {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
+        }
+        // Deleting a checkout under a thread that works in it is not only
+        // untidy: see `crate::git::gate`.
+        if gate::drained(SCRATCH_GRACE) {
+            let prefix = format!("w-{token}-");
+            if let Ok(entries) = std::fs::read_dir(ctx.state().worktrees_dir()) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                        let _ = std::fs::remove_dir_all(entry.path());
+                    }
+                }
+            }
+        } else {
+            shared.event(
+                "warning",
+                &[
+                    ("stage", "shutdown"),
+                    (
+                        "message",
+                        "a git command in a scratch checkout does not end; the next start removes the checkout",
+                    ),
+                ],
+            );
         }
         let mut fields = vec![
             ("reason", signals::name().to_string()),

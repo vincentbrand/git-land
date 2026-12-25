@@ -11,7 +11,7 @@
 //! | [`queue`], [`worktree`], [`worker`] | 03 | queue and isolation |
 //! | [`batch`] | 04 | pool, triggers, assembly, bisect |
 //! | [`handoff`] | 05 | push, PRs, pre-push gate |
-//! | [`daemon`], [`learning`], [`report`] | 06 | automation and learning |
+//! | [`daemon`], [`docker`], [`learning`], [`report`] | 06 | automation and learning |
 
 pub mod batch;
 pub mod cli;
@@ -20,6 +20,7 @@ pub mod commands;
 pub mod config;
 pub mod context;
 pub mod daemon;
+pub mod docker;
 pub mod engine;
 pub mod error;
 pub mod git;

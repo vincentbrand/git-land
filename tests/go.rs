@@ -740,7 +740,7 @@ fn a_killed_assembly_is_recovered_by_the_next_one() {
     assert_eq!(batches[1]["state"], "discarded");
     assert_eq!(batches[1]["outcome"], "interrupted");
     assert_eq!(status["counts"]["batched"], 2);
-    let scratch: Vec<_> = std::fs::read_dir(setup.repo.state_dir().join("worktrees"))
+    let scratch: Vec<_> = std::fs::read_dir(setup.repo.scratch_root())
         .unwrap()
         .collect();
     assert!(scratch.is_empty(), "{scratch:?}");

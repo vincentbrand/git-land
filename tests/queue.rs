@@ -23,6 +23,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("common dir")).unwrap();
         let state = StateDir::new(tmp.path().join("common dir").join("land"));
         Fixture { _tmp: tmp, state }
     }

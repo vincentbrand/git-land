@@ -76,7 +76,7 @@
 <div class="table-scroll"><table>
 <thead><tr><th>You need</th><th>Why</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><strong>macOS or Linux</strong></td><td>The tool uses Unix features (shell hook, file locks, process groups)</td><td>Only macOS on Apple silicon has actually been tried. Linux is untested. Windows is not supported.</td></tr>
+<tr><td><strong>macOS or Linux</strong></td><td>The tool uses Unix features (shell hook, file locks, process groups)</td><td>Used on macOS with Apple silicon. On Linux (x64) the full test suite and the end-to-end runs with real <code>act</code> pass on every change; it has not been used there day to day. Windows is not supported.</td></tr>
 <tr><td><strong>git</strong></td><td>Everything goes through the normal <code>git</code> command</td><td>2.38 or newer is what the demo scripts require.</td></tr>
 <tr><td><strong>Rust and Cargo</strong> 1.89+</td><td>To build the program. There is no ready-made download.</td><td>Install from <a href="https://rustup.rs">rustup.rs</a>. Not needed after the build.</td></tr>
 <tr><td><strong>Docker</strong>, running</td><td><code>act</code> runs every test job in a container</td><td>Installed is not enough: the Docker daemon must be up. <code>git land doctor</code> checks both.</td></tr>
@@ -89,9 +89,9 @@
 <p>For the demo repository you also need <code>python3</code> 3.9+ and, to run its verifier, <code>node</code> 22+.</p>
 
 <h2 id="install">Build and install</h2>
-<pre><code><span class="c"># in the git-land source folder</span>
-cargo build --release
-cargo install --path .        <span class="c"># copies git-land to ~/.cargo/bin</span></code></pre>
+<pre><code>cargo install --locked --git https://github.com/vincentbrand/git-land   <span class="c"># puts git-land in ~/.cargo/bin</span>
+<span class="c"># or, in the git-land source folder:</span>
+cargo install --locked --path .</code></pre>
 <p>That is the whole installation. Git has a simple convention: any program on your <code>PATH</code> named <code>git-something</code> can be run as <code>git something</code>. So once <code>git-land</code> is in <code>~/.cargo/bin</code> (and that folder is on your <code>PATH</code>, which rustup sets up), <code>git land</code> works in every repository.</p>
 <div class="note">
   <span class="label">Small trap</span>
@@ -208,7 +208,8 @@ git land doctor</code></pre>
 <p>Your workflow says things like <code>runs-on: ubuntu-latest</code>. On GitHub that label means “one of GitHub's Ubuntu machines”. Locally, <em>you</em> must say which Docker image plays that role:</p>
 <pre><code><span class="c"># .git-land.toml</span>
 [act.platforms]
-ubuntu-latest = "catthehacker/ubuntu:act-latest"</code></pre>
+ubuntu-latest = "catthehacker/ubuntu:act-latest"
+ubicloud-standard-2 = "catthehacker/ubuntu:act-24.04"   <span class="c"># runners of another company work the same way</span></code></pre>
 <p>If you already have an <code>.actrc</code> with <code>-P ubuntu-latest=…</code> lines, those are used and you can skip this. A job whose label has no image is reported unknown (<code>unsupported-runner</code>), on purpose: <code>act</code> would otherwise quietly run it on some other image and the result would mean nothing. Labels for macOS and Windows can never be mapped; those jobs are always unknown.</p>
 <p>Then download the image once (<code>docker pull …</code>). By default git land tells <code>act</code> not to pull on every check.</p></li>
 
@@ -251,8 +252,8 @@ git land run --install    <span class="c"># or: as a service that survives logou
     └── <span class="new">land/</span>                 <span class="d">all tool state. Never committed, shared by every worktree.</span>
         ├── state.db          <span class="d">the queue, results and handoff records (SQLite)</span>
         ├── config.local.toml <span class="d">optional. Settings for this machine only.</span>
-        ├── logs/             <span class="d">full act output, one file per check; runner.log</span>
-        ├── worktrees/        <span class="d">private copies used during a check, removed afterwards</span>
+        ├── logs/             <span class="d">full act output, one file per check, for 14 days; runner.log</span>
+        ├── worktrees         <span class="d">link to the private copies used during a check, in your cache folder (~/Library/Caches or ~/.cache)</span>
         ├── workers/          <span class="d">“I am alive” markers of running workers</span>
         ├── events/, act/     <span class="d">files and caches handed to act</span>
         ├── lock              <span class="d">makes sure only one process writes at a time</span>
@@ -281,7 +282,7 @@ git land run --install    <span class="c"># or: as a service that survives logou
 <tr><td class="wrap-code">Every branch is unknown, and the job named has an <code>if:</code></td><td>A conditional job did not apply, and the strict default treats that as “cannot tell”. The reason shown may be <code>skipped-by-condition</code>, <code>unsupported-runner</code> or <code>missing-secret</code>.</td><td>Read <a href="configuration.html#if-skipped">if_skipped</a> and decide</td></tr>
 <tr><td class="wrap-code"><code>infra-image-pull-failed</code></td><td>The image is not on your machine and pulling is off</td><td><code>docker pull &lt;image&gt;</code> once</td></tr>
 <tr><td class="wrap-code"><code>config: .git-land.toml:3: unknown field …</code></td><td>A typo in the settings. Unknown keys are errors on purpose.</td><td>Fix the key on the named line</td></tr>
-<tr><td class="wrap-code"><code>init</code> stops: a pre-push hook already exists</td><td>Another tool (husky, lefthook) owns the hook. git land never overwrites it.</td><td>Add <code>git-land hook pre-push "$@" || exit 1</code> as the first line of that hook, then run <code>init</code> again</td></tr>
+<tr><td class="wrap-code"><code>init</code> stops: a pre-push hook and a <code>pre-push.local</code> exist</td><td>git land keeps an existing hook as <code>pre-push.local</code> and never overwrites one. That name is taken by a different hook.</td><td>Merge the two into <code>pre-push.local</code>, remove <code>pre-push</code>, run <code>init</code> again</td></tr>
 <tr><td class="wrap-code"><code>handoff: warning: batch 2 was not sent: `gh pr list` failed …</code></td><td><code>gh</code> is not logged in, or the remote is not a GitHub repository</td><td><code>gh auth login</code>. The batch stays <code>ready</code>; the next <code>git land go</code> or the runner sends it.</td></tr>
 <tr><td class="wrap-code">A second <code>git land run</code> exits with an error</td><td>One runner per repository; another is already running</td><td>Use the one that runs. <code>git land status</code> works alongside it.</td></tr>
 <tr><td class="wrap-code"><code>git land --help</code> shows “No manual entry”</td><td>Git intercepts <code>--help</code></td><td>Use <code>git land -h</code></td></tr>

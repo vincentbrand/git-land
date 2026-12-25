@@ -721,7 +721,7 @@ fn real_act_sigint_during_check() {
     // No act-* container of this workflow, no act process in the scratch
     // checkout, no scratch checkout.
     real.assert_no_containers_appear();
-    let worktrees = real.repo.state_dir().join("worktrees");
+    let worktrees = real.repo.scratch_root();
     let left: Vec<_> = std::fs::read_dir(&worktrees)
         .into_iter()
         .flatten()
@@ -747,5 +747,120 @@ fn real_act_sigint_during_check() {
             let (_, again) = real.check(&[("GIT_LAND_ACT_TIMEOUT_SECONDS", "8")]);
             again["cached"] == false
         }
+    );
+}
+
+/// An image with git in it, for the tests that use git inside a job.
+const GIT_IMAGE: &str = "catthehacker/ubuntu:act-24.04";
+
+fn have_git_image() -> bool {
+    let found = Command::new("docker")
+        .args(["image", "inspect", GIT_IMAGE])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !found {
+        eprintln!("not run: `docker pull {GIT_IMAGE}` first");
+    }
+    found
+}
+
+/// git works in a job, so "is the generated code up to date" is a real
+/// question there. It used to say "not a git repository", which made
+/// `test -z "$(git status --porcelain)"` pass whatever the job did.
+#[test]
+#[ignore = "needs act and Docker"]
+fn real_act_git_works_inside_a_job() {
+    if !have_git_image() {
+        return;
+    }
+    let job = |id: &str, script: &str| {
+        format!("  {id}:\n    runs-on: ubuntu-latest\n    container: {GIT_IMAGE}\n    steps:\n      - uses: actions/checkout@v4\n        with: {{fetch-depth: 0}}\n      - run: |\n          git config --global --add safe.directory '*'\n          {script}\n")
+    };
+    let workflow = format!(
+        "name: {{name}}\non: [pull_request]\njobs:\n{}{}{}{}",
+        job("clean", "test -z \"$(git status --porcelain)\""),
+        job(
+            "stale",
+            "echo x >> .github/workflows/ci.yml; test -z \"$(git status --porcelain)\""
+        ),
+        job("same", "git diff --exit-code"),
+        job("base", "git diff --name-only origin/develop...HEAD"),
+    );
+    let real = Real::new("git inside", &workflow, "");
+    let (_, result) = real.check(&[]);
+    let log = real.log(&result);
+    assert_eq!(
+        summary(&result, "ci.yml/clean"),
+        pair("green", "passed"),
+        "{log}"
+    );
+    assert_eq!(
+        summary(&result, "ci.yml/stale"),
+        pair("red", "step-failed"),
+        "{log}"
+    );
+    assert_eq!(
+        summary(&result, "ci.yml/same"),
+        pair("green", "passed"),
+        "{log}"
+    );
+    assert_eq!(
+        summary(&result, "ci.yml/base"),
+        pair("green", "passed"),
+        "{log}"
+    );
+}
+
+/// GitHub never loads a committed `.env`; act does unless told otherwise.
+#[test]
+#[ignore = "needs act and Docker"]
+fn real_act_does_not_load_a_committed_env_file() {
+    let real = Real::new(
+        "env file",
+        "name: {name}\non: [pull_request]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: test -z \"$DATABASE_URL\"\n",
+        "",
+    );
+    real.repo.commit_file(
+        real.repo.path(),
+        ".env",
+        "DATABASE_URL=postgres://x\n",
+        "commit an env file",
+    );
+    let (_, result) = real.check(&[]);
+    assert_eq!(summary(&result, "ci.yml/t"), pair("green", "passed"));
+}
+
+/// What one job installs into the tool cache is not there for the next.
+/// act shares it between all jobs of all repositories on the machine.
+#[test]
+#[ignore = "needs act and Docker"]
+fn real_act_jobs_do_not_share_installed_packages() {
+    if !have_git_image() {
+        return;
+    }
+    let job = |id: &str, more: &str, script: &str| {
+        format!("  {id}:\n{more}    runs-on: ubuntu-latest\n    container: {GIT_IMAGE}\n    steps:\n      - uses: actions/setup-python@v5\n        with: {{python-version: \"3.12\"}}\n      - run: {script}\n")
+    };
+    let workflow = format!(
+        "name: {{name}}\non: [pull_request]\njobs:\n{}{}",
+        job(
+            "installs",
+            "",
+            "python -m pip install -q six && python -c 'import six'"
+        ),
+        job("forgot", "    needs: installs\n", "python -c 'import six'"),
+    );
+    let real = Real::new("tool cache", &workflow, "");
+    let (_, result) = real.check(&[]);
+    let log = real.log(&result);
+    assert_eq!(
+        summary(&result, "ci.yml/installs"),
+        pair("green", "passed"),
+        "{log}"
+    );
+    assert_eq!(
+        summary(&result, "ci.yml/forgot"),
+        pair("red", "step-failed"),
+        "{log}"
     );
 }

@@ -18,6 +18,19 @@
 //! The file contents come from the pure functions [`launchd_plist`] and
 //! [`systemd_unit`] of a [`ServiceSpec`].
 //!
+//! What the service manager captures of stdout and stderr goes to
+//! `~/Library/Logs/git-land/<hash>/` on macOS: launchd opens these files
+//! itself, and in a repository below a folder macOS protects (`Documents`,
+//! `Desktop`, `Downloads`) it may not, and then the service never starts
+//! and says so nowhere. On Linux they are in the state directory.
+//!
+//! What was installed is recorded in `<state-dir>/`[`RECORD_FILE`]. The
+//! name of the service comes from the path of the repository, so after the
+//! repository was moved the record is what finds the old one. A copy of a
+//! repository has the record of the original: the service of another
+//! location is only removed when no repository is there any more, and only
+//! a file of ours in the service directory is ever deleted.
+//!
 //! # Environment (for tests and unusual setups)
 //!
 //! - `GIT_LAND_SERVICE_DIR`: write the file into this directory instead
@@ -32,12 +45,42 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use serde::{Deserialize, Serialize};
+
 use crate::context::Context;
 use crate::error::{one_line, Error, Result};
+use crate::repo::Repo;
+
+/// Every launchd label and every systemd unit of this tool starts so.
+const LABEL_PREFIX: &str = "com.git-land.";
+const UNIT_PREFIX: &str = "git-land-";
 
 pub const ENV_SERVICE_DIR: &str = "GIT_LAND_SERVICE_DIR";
 pub const ENV_NO_LOAD: &str = "GIT_LAND_SERVICE_NO_LOAD";
 pub const ENV_SERVICE_KIND: &str = "GIT_LAND_SERVICE_KIND";
+
+/// In the state directory: the service file that was installed.
+pub const RECORD_FILE: &str = "service.json";
+
+/// Variables that change what `gh`, `docker` or git-land do and that a
+/// service does not get. Their values can be secrets, so they are not
+/// copied into the service file.
+const NOT_PASSED_ON: &[&str] = &[
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GH_HOST",
+    "GH_CONFIG_DIR",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+];
+
+/// Folders in the home directory that macOS lets a program read only after
+/// the user allowed it.
+const PROTECTED_FOLDERS: &[&str] = &["Documents", "Desktop", "Downloads"];
 
 /// Directories every service gets at the end of its `PATH`.
 const STANDARD_PATH: &[&str] = &[
@@ -99,7 +142,7 @@ pub struct ServiceSpec {
 impl ServiceSpec {
     /// The spec for the repository of `ctx`, with this binary and the
     /// tools found on the current `PATH`.
-    pub fn for_repo(ctx: &Context) -> Result<ServiceSpec> {
+    pub fn for_repo(ctx: &Context, kind: Kind) -> Result<ServiceSpec> {
         let program = std::env::current_exe()
             .map_err(|err| Error::io("cannot find the path of the git-land binary", err))?;
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -111,8 +154,8 @@ impl ServiceSpec {
         ];
         Ok(ServiceSpec::new(
             &ctx.repo.common_dir,
-            &main_checkout(ctx),
-            &ctx.state().logs_dir(),
+            &main_checkout(&ctx.repo),
+            &output_dir(ctx, kind),
             &program,
             &path_env(&tools, &std::env::split_paths(&path).collect::<Vec<_>>()),
         ))
@@ -134,11 +177,11 @@ impl ServiceSpec {
         let slug = slug(&name);
         ServiceSpec {
             label: if slug.is_empty() {
-                format!("com.git-land.{hash}")
+                format!("{LABEL_PREFIX}{hash}")
             } else {
-                format!("com.git-land.{slug}.{hash}")
+                format!("{LABEL_PREFIX}{slug}.{hash}")
             },
-            unit: format!("git-land-{hash}"),
+            unit: format!("{UNIT_PREFIX}{hash}"),
             description: format!("git-land runner for {}", working_dir.display()),
             program: program.to_path_buf(),
             args: vec!["run".to_string()],
@@ -166,14 +209,260 @@ impl ServiceSpec {
     }
 }
 
+/// Where the service manager's copies of stdout and stderr go; see the
+/// module documentation.
+fn output_dir(ctx: &Context, kind: Kind) -> PathBuf {
+    match (kind, std::env::var_os("HOME").filter(|v| !v.is_empty())) {
+        (Kind::Launchd, Some(home)) => PathBuf::from(home)
+            .join("Library")
+            .join("Logs")
+            .join("git-land")
+            .join(repo_hash(&ctx.repo.common_dir)),
+        _ => ctx.state().logs_dir(),
+    }
+}
+
+/// What may keep the service from working although `git land run` works in
+/// this terminal.
+fn warnings(spec: &ServiceSpec, kind: Kind) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    if let (Kind::Launchd, Some(home)) = (kind, home) {
+        let home = home.canonicalize().unwrap_or(home);
+        for folder in PROTECTED_FOLDERS {
+            let folder = home.join(folder);
+            if spec.working_dir.starts_with(&folder) || spec.program.starts_with(&folder) {
+                warnings.push(format!(
+                    "macOS protects {}: a service may only read it after you allowed it. If `git land status` says that the runner is not running, give {} Full Disk Access (System Settings, Privacy & Security), or move the repository",
+                    folder.display(),
+                    spec.program.display()
+                ));
+            }
+        }
+    }
+    let set: Vec<&str> = NOT_PASSED_ON
+        .iter()
+        .copied()
+        .filter(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+        .collect();
+    if !set.is_empty() {
+        warnings.push(format!(
+            "{} {} set in this terminal and the service does not get {}: log in with `gh auth login` and use a docker context instead",
+            set.join(", "),
+            if set.len() == 1 { "is" } else { "are" },
+            if set.len() == 1 { "it" } else { "them" },
+        ));
+    }
+    warnings
+}
+
+/// The service that was installed for this repository, wherever it was
+/// then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    file: PathBuf,
+    /// launchd label or systemd unit (with `.service`).
+    name: String,
+    /// The common git directory of the repository it was installed for.
+    /// Missing in older records; then the service file says where it is.
+    #[serde(default)]
+    common_dir: Option<PathBuf>,
+}
+
+/// What became of the service of an earlier location.
+enum Earlier {
+    Removed,
+    /// There is nothing to remove.
+    Gone,
+    /// Left alone, and why.
+    Kept(String),
+}
+
+impl Record {
+    fn of(ctx: &Context, spec: &ServiceSpec, target: &Target) -> Record {
+        Record {
+            common_dir: Some(ctx.repo.common_dir.clone()),
+            file: target.dir.join(spec.file_name(target.kind)),
+            name: match target.kind {
+                Kind::Launchd => spec.label.clone(),
+                Kind::Systemd => format!("{}.service", spec.unit),
+            },
+        }
+    }
+
+    fn path(ctx: &Context) -> PathBuf {
+        ctx.state().root().join(RECORD_FILE)
+    }
+
+    fn load(ctx: &Context) -> Option<Record> {
+        let text = std::fs::read_to_string(Record::path(ctx)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn save(&self, ctx: &Context) -> Result<()> {
+        let path = Record::path(ctx);
+        let text = serde_json::to_string(self)
+            .map_err(|err| Error::other(format!("cannot encode {RECORD_FILE}: {err}")))?;
+        std::fs::write(&path, text).map_err(|err| Error::path("write", &path, err))
+    }
+
+    /// Remove the service of the place this repository was in before, if
+    /// that is what it is.
+    fn remove_earlier(&self, ctx: &Context, target: &Target) -> Result<Earlier> {
+        // The record is a file anybody may have edited or copied: only a
+        // name this tool gives, directly in the service directory.
+        let name = self.file.file_name().and_then(|name| name.to_str());
+        let service = name.and_then(|name| service_of_file(name, target.kind));
+        let in_place = self
+            .file
+            .parent()
+            .is_some_and(|dir| same_dir(dir, &target.dir));
+        let Some(service) = service.filter(|_| in_place) else {
+            return Ok(Earlier::Kept(
+                "it is not a git-land service in this service directory".to_string(),
+            ));
+        };
+        let text = match std::fs::read_to_string(&self.file) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Earlier::Gone),
+            Err(err) => return Err(Error::path("read", &self.file, err)),
+        };
+        let place = self
+            .common_dir
+            .clone()
+            .or_else(|| working_dir_in(&text, target.kind));
+        let Some(place) = place else {
+            return Ok(Earlier::Kept(
+                "it does not say which repository it is for".to_string(),
+            ));
+        };
+        // An alias of this repository (a symlink where it was) is not
+        // another one.
+        let here = place
+            .canonicalize()
+            .is_ok_and(|real| real == ctx.repo.common_dir || real == main_checkout(&ctx.repo));
+        if !here && !is_gone(&place) {
+            return Ok(Earlier::Kept(format!(
+                "it belongs to the repository at {}",
+                place.display()
+            )));
+        }
+        let own = Record {
+            file: self.file.clone(),
+            name: service,
+            common_dir: None,
+        };
+        Ok(if own.remove(target.kind, target.load)? {
+            Earlier::Removed
+        } else {
+            Earlier::Gone
+        })
+    }
+
+    /// Stop the service (with `load`) and delete its file. False when
+    /// there was no file.
+    fn remove(&self, kind: Kind, load: bool) -> Result<bool> {
+        if load {
+            // Stopping what is not loaded fails; that is fine.
+            let _ = match kind {
+                Kind::Launchd => user_id().and_then(|uid| {
+                    manager(
+                        "launchctl",
+                        &["bootout", &format!("gui/{uid}/{}", self.name)],
+                    )
+                }),
+                Kind::Systemd => manager("systemctl", &["--user", "disable", "--now", &self.name]),
+            };
+        }
+        match std::fs::remove_file(&self.file) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(Error::path("remove", &self.file, err)),
+        }
+    }
+}
+
+/// The launchd label or systemd unit behind a file name this tool gives,
+/// `None` for any other file.
+fn service_of_file(name: &str, kind: Kind) -> Option<String> {
+    let (prefix, extension) = match kind {
+        Kind::Launchd => (LABEL_PREFIX, ".plist"),
+        Kind::Systemd => (UNIT_PREFIX, ".service"),
+    };
+    let stem = name.strip_suffix(extension)?;
+    let rest = stem.strip_prefix(prefix)?;
+    let plain = !rest.is_empty()
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'));
+    plain.then(|| match kind {
+        Kind::Launchd => stem.to_string(),
+        Kind::Systemd => name.to_string(),
+    })
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || a.canonicalize()
+            .ok()
+            .zip(b.canonicalize().ok())
+            .is_some_and(|(a, b)| a == b)
+}
+
+/// The working directory a service file written by this tool names.
+fn working_dir_in(text: &str, kind: Kind) -> Option<PathBuf> {
+    let value = match kind {
+        Kind::Launchd => {
+            let (_, rest) = text.split_once("<key>WorkingDirectory</key>")?;
+            let (_, rest) = rest.split_once("<string>")?;
+            let (value, _) = rest.split_once("</string>")?;
+            value
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&")
+        }
+        Kind::Systemd => text
+            .lines()
+            .find_map(|line| line.strip_prefix("WorkingDirectory="))?
+            .replace("%%", "%"),
+    };
+    (!value.is_empty()).then(|| PathBuf::from(value))
+}
+
+/// Is there really nothing at `path` any more? A volume that is not
+/// mounted right now, or a directory that cannot be read, is not "gone".
+fn is_gone(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return false,
+    }
+    // Below these every first directory (or second: `/media/<user>/disk`)
+    // is a mount point.
+    let mounted = ["/Volumes", "/media", "/run/media", "/mnt", "/net"]
+        .iter()
+        .find_map(|root| path.strip_prefix(root).ok().map(|rest| (root, rest)));
+    let missing_mount = mounted.is_some_and(|(root, rest)| {
+        let mut dir = PathBuf::from(root);
+        rest.components().take(2).any(|part| {
+            dir.push(part);
+            dir != path && dir.symlink_metadata().is_err()
+        })
+    });
+    !missing_mount
+}
+
 /// The checkout a service works in: the main checkout when the repository
 /// has one (a linked worktree may be removed at any time), else the
 /// worktree the command was started in.
-fn main_checkout(ctx: &Context) -> PathBuf {
-    let common = &ctx.repo.common_dir;
+pub(crate) fn main_checkout(repo: &Repo) -> PathBuf {
+    let common = &repo.common_dir;
     match (common.file_name(), common.parent()) {
         (Some(name), Some(parent)) if name == ".git" && parent.is_dir() => parent.to_path_buf(),
-        _ => ctx.repo.worktree_root.clone(),
+        _ => repo.worktree_root.clone(),
     }
 }
 
@@ -447,14 +736,33 @@ fn shell_quote(text: &str) -> String {
 
 /// `git land run --install`.
 pub fn install(ctx: &Context) -> Result<()> {
-    let spec = ServiceSpec::for_repo(ctx)?;
     let target = Target::from_env()?;
+    let spec = ServiceSpec::for_repo(ctx, target.kind)?;
     // The service manager opens the output files itself and does not
     // create their directory.
     ctx.state().ensure()?;
+    if let Some(dir) = spec.stdout.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| Error::path("create", dir, err))?;
+    }
+    let record = Record::of(ctx, &spec, &target);
+    if let Some(old) = Record::load(ctx).filter(|old| *old != record) {
+        // Installed when the repository was somewhere else, or this is a
+        // copy.
+        match old.remove_earlier(ctx, &target)? {
+            Earlier::Removed => println!(
+                "service: {} (removed, the repository was moved)",
+                old.file.display()
+            ),
+            Earlier::Kept(why) => {
+                println!("service: {} (left alone: {why})", old.file.display());
+            }
+            Earlier::Gone => {}
+        }
+    }
     std::fs::create_dir_all(&target.dir).map_err(|err| Error::path("create", &target.dir, err))?;
     let file = target.dir.join(spec.file_name(target.kind));
     let content = spec.render(target.kind);
+    record.save(ctx)?;
     let unchanged = std::fs::read_to_string(&file).is_ok_and(|old| old == content);
     if !unchanged {
         let tmp = target.dir.join(format!(
@@ -477,6 +785,12 @@ pub fn install(ctx: &Context) -> Result<()> {
         "log:     {}",
         ctx.state().logs_dir().join(super::log::FILE_NAME).display()
     );
+    if let Some(dir) = spec.stdout.parent() {
+        println!("output:  {}", dir.display());
+    }
+    for warning in warnings(&spec, target.kind) {
+        println!("warning: {warning}");
+    }
     let load = load_command(&spec, target.kind, &file);
     let unload = unload_command(&spec, target.kind);
     if target.load {
@@ -514,42 +828,44 @@ pub fn install(ctx: &Context) -> Result<()> {
 
 /// `git land run --uninstall`.
 pub fn uninstall(ctx: &Context) -> Result<()> {
-    let spec = ServiceSpec::for_repo(ctx)?;
     let target = Target::from_env()?;
-    let file = target.dir.join(spec.file_name(target.kind));
-    if target.load {
-        // Stopping what is not loaded fails; that is fine.
-        let _ = match target.kind {
-            Kind::Launchd => user_id().and_then(|uid| {
-                manager(
-                    "launchctl",
-                    &["bootout", &format!("gui/{uid}/{}", spec.label)],
-                )
-            }),
-            Kind::Systemd => manager(
-                "systemctl",
-                &[
-                    "--user",
-                    "disable",
-                    "--now",
-                    &format!("{}.service", spec.unit),
-                ],
-            ),
-        };
+    let spec = ServiceSpec::for_repo(ctx, target.kind)?;
+    let current = Record::of(ctx, &spec, &target);
+    // Also the one from before the repository was moved.
+    let recorded = Record::load(ctx).filter(|old| *old != current);
+    let found = current.remove(target.kind, target.load)?;
+    if found {
+        println!("service: {} (removed)", current.file.display());
     }
-    match std::fs::remove_file(&file) {
-        Ok(()) => println!("service: {} (removed)", file.display()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            println!("service: {} (not installed)", file.display());
+    let mut old_found = false;
+    if let Some(old) = &recorded {
+        match old.remove_earlier(ctx, &target)? {
+            Earlier::Removed => {
+                old_found = true;
+                println!("service: {} (removed)", old.file.display());
+            }
+            Earlier::Kept(why) => {
+                println!("service: {} (left alone: {why})", old.file.display());
+            }
+            Earlier::Gone => {}
         }
-        Err(err) => return Err(Error::path("remove", &file, err)),
     }
+    if !found && !old_found {
+        println!("service: {} (not installed)", current.file.display());
+    }
+    let _ = std::fs::remove_file(Record::path(ctx));
     if target.load && target.kind == Kind::Systemd {
         let _ = manager("systemctl", &["--user", "daemon-reload"]);
     }
     if !target.load {
         println!("not unloaded. If it is running, stop it with:");
         println!("  {}", unload_command(&spec, target.kind));
+        if let Some(old) = recorded.filter(|_| old_found) {
+            println!(
+                "  (and the one from before the repository was moved: {})",
+                old.name
+            );
+        }
     }
     Ok(())
 }

@@ -19,10 +19,15 @@ fn limits(concurrency: usize) -> Limits {
     Limits {
         max_checks: None,
         concurrency: Some(concurrency),
+        ..Limits::default()
     }
 }
 
 // ---- scratch checkout lifecycle ----------------------------------------------
+
+/// The refs of a scratch checkout. Without any, act's copy of it is not a
+/// git repository.
+const SCRATCH_REFS: &str = "refs/git-land/head\nrefs/remotes/origin/develop";
 
 #[test]
 fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
@@ -35,8 +40,7 @@ fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
 
     let scratch = Scratch::create(&ctx, &sha).unwrap();
     let path = scratch.path().to_path_buf();
-    assert!(path.starts_with(repo.state_dir().join("worktrees")));
-    assert!(path.to_str().unwrap().contains(' '), "path has a space");
+    assert!(path.starts_with(repo.scratch_root()));
 
     // HEAD detached at the commit, clean tree.
     assert_eq!(repo.git_in(&path, &["rev-parse", "HEAD"]), sha);
@@ -74,7 +78,11 @@ fn a_scratch_checkout_is_a_self_contained_clone_that_disappears_again() {
     assert!(!git_dir.join("objects/info/alternates").exists());
     assert!(!git_dir.join("commondir").exists());
     assert_eq!(repo.git_in(&path, &["remote"]), "", "no remote");
-    assert_eq!(repo.git_in(&path, &["for-each-ref"]), "", "no refs at all");
+    assert_eq!(
+        repo.git_in(&path, &["for-each-ref", "--format=%(refname)"]),
+        SCRATCH_REFS,
+        "no branch and no tag, only what git in a job needs"
+    );
     let config = std::fs::read_to_string(git_dir.join("config")).unwrap();
     assert!(
         !config.contains(repo.path().to_str().unwrap()),
@@ -263,7 +271,10 @@ fn a_merge_made_in_a_scratch_checkout_can_be_exported_under_a_land_ref() {
     assert_eq!(repo.sha("agent/a"), a);
     assert_eq!(repo.git_in(&agent, &["status", "--porcelain"]), "");
     // The scratch checkout itself is left without the temporary ref.
-    assert_eq!(inside.run(["for-each-ref"]).unwrap(), "");
+    assert_eq!(
+        inside.run(["for-each-ref", "--format=%(refname)"]).unwrap(),
+        SCRATCH_REFS
+    );
     scratch.remove().unwrap();
 }
 
@@ -486,7 +497,7 @@ fn checking_a_branch_leaves_its_agent_worktree_exactly_as_it_was() {
     // The committed state was checked, not the working tree: the checker
     // saw the commit in a scratch worktree, never the agent's directory.
     for call in fake.calls() {
-        assert!(call.workdir.starts_with(repo.state_dir().join("worktrees")));
+        assert!(call.workdir.starts_with(repo.scratch_root()));
         assert!(!worktrees.contains(&call.workdir));
     }
     assert!(fake.commits().contains(&committed));
@@ -559,7 +570,7 @@ fn leftovers_of_a_dead_worker_are_cleaned_up_and_its_entries_queued_again() {
     let agent = repo.add_worktree("agent one", "agent/one");
     let ctx = context(&repo);
     let queue = queue(&ctx);
-    let scratch_root = repo.state_dir().join("worktrees");
+    let scratch_root = repo.scratch_root();
     let workers = repo.state_dir().join("workers");
 
     // What a worker killed mid-check leaves behind:
@@ -755,14 +766,18 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
 
     // Every git call, with the directory it ran in. Inside a scratch
     // checkout (the tool's own repository) anything goes. Everywhere else
-    // only reading is allowed, plus cloning *into* the scratch area.
+    // only reading is allowed.
     let calls = std::fs::read_to_string(&log).unwrap();
-    let scratch_root = repo.state_dir().join("worktrees");
+    let scratch_root = repo.scratch_root();
     let scratch_root = scratch_root.to_str().unwrap();
-    let mut clones = 0;
+    let mut checkouts = 0;
     for call in calls.lines() {
         let (cwd, args) = call.split_once('\t').expect("cwd and arguments");
         if cwd.starts_with(scratch_root) {
+            if args.starts_with("init ") {
+                assert!(args.contains("--template="), "{call}");
+                checkouts += 1;
+            }
             continue;
         }
         let words: Vec<&str> = args.split_whitespace().collect();
@@ -772,13 +787,8 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
             index += 2;
         }
         let subcommand = words.get(index).copied().unwrap_or("");
-        if subcommand == "clone" {
-            clones += 1;
-            assert!(args.contains(scratch_root), "{call}");
-            assert!(
-                args.contains("--no-checkout") && args.contains("--template="),
-                "{call}"
-            );
+        // Is it a partial clone? Only reads.
+        if subcommand == "config" && words.get(index + 1) == Some(&"--get-regexp") {
             continue;
         }
         // The engine reads the target remote's URL to name the repository.
@@ -808,7 +818,7 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
         );
     }
     assert!(
-        clones >= 2,
+        checkouts >= 2,
         "both branches got a scratch checkout:\n{calls}"
     );
 }

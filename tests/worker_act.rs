@@ -139,7 +139,7 @@ impl Setup {
     }
 
     fn scratch_dirs(&self) -> Vec<String> {
-        std::fs::read_dir(self.repo.state_dir().join("worktrees"))
+        std::fs::read_dir(self.repo.scratch_root())
             .map(|entries| {
                 entries
                     .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -240,7 +240,7 @@ fn ten_branches_with_mixed_scenarios_each_end_in_the_expected_state() {
         assert_eq!(runs.len(), 1, "{branch}: {runs:?}");
         let workdir = PathBuf::from(runs[0]["workdir"].as_str().unwrap());
         assert!(
-            workdir.starts_with(setup.repo.state_dir().join("worktrees")),
+            workdir.starts_with(setup.repo.scratch_root()),
             "{branch} ran in {}",
             workdir.display()
         );

@@ -176,6 +176,15 @@ pub fn check_workflows(ctx: &Context) -> Vec<Finding> {
                              `on.push.branches` to the long-lived branches"
                         ),
                     ));
+                } else if runs.on_push && ctx.config.act.event == "pull_request" {
+                    findings.push(Finding::warn(
+                        "workflows",
+                        format!(
+                            "{name}: runs for the push of `{prefix}*` but not for a pull request into `{target}`, \
+                             so GitHub runs it for a batch and a local check does not: green \
+                             here says nothing about it. Add `pull_request` to its triggers"
+                        ),
+                    ));
                 }
             }
             Err(why) => findings.push(Finding::warn(

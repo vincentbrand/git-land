@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 use common::TestRepo;
 use git_land::handoff::body::PrText;
-use git_land::handoff::{self, follow, submit, CheckStatus, HandoffStatus, NewHandoff, Progress};
+use git_land::handoff::{
+    self, follow, submit, CheckStatus, ExpectedCheck, HandoffStatus, NewHandoff, Progress,
+};
 use handoff_support::{context, remote_refs, remote_sha, Gh};
 use serde_json::json;
 
@@ -72,9 +74,13 @@ fn a_batch_goes_from_record_to_merged_with_one_push_and_one_pr() {
     assert_eq!(again, handoff);
     assert_eq!(gh.count(&["pr", "create"]), 1);
     assert_eq!(gh.prs().len(), 1);
-    assert_eq!(gh.prs()[0]["body"], "generated body\n");
+    let body = gh.prs()[0]["body"].as_str().unwrap().to_string();
+    assert!(
+        body.starts_with("generated body\n<!-- git-land:pr:"),
+        "{body}"
+    );
 
-    let expected = ["check".to_string()];
+    let expected = [ExpectedCheck::new("check")];
     assert_eq!(
         follow(&ctx, &conn, &client, &handoff, &expected).unwrap(),
         Progress::Waiting,
@@ -128,7 +134,7 @@ fn green_without_auto_merge_waits_for_a_person() {
     let handoff = submit(&ctx, &conn, &client, &new, &text("t"), &[]).unwrap();
 
     // A job of the local run that GitHub has not reported keeps it open.
-    let more = ["check".to_string(), "deploy".to_string()];
+    let more = ["check", "deploy"].map(ExpectedCheck::new);
     assert_eq!(
         follow(&ctx, &conn, &client, &handoff, &more).unwrap(),
         Progress::Waiting

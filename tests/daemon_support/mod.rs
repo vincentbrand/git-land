@@ -183,6 +183,8 @@ impl Rig {
             ("GIT_LAND_NOW".to_string(), self.time().to_string()),
             ("GIT_LAND_SERVICE_DIR".to_string(), path(&self.service_dir)),
             ("GIT_LAND_SERVICE_NO_LOAD".to_string(), "1".to_string()),
+            // Look at open PRs on every step, not once a minute.
+            ("GIT_LAND_FOLLOW_SECONDS".to_string(), "0".to_string()),
             (
                 "GIT_LAND_ACT_KILL_GRACE_SECONDS".to_string(),
                 "5".to_string(),
@@ -351,13 +353,12 @@ impl Rig {
 
     /// Names in `<state>/worktrees/`.
     pub fn scratch_dirs(&self) -> Vec<String> {
-        let mut names: Vec<String> =
-            match std::fs::read_dir(self.repo.state_dir().join("worktrees")) {
-                Ok(entries) => entries
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
+        let mut names: Vec<String> = match std::fs::read_dir(self.repo.scratch_root()) {
+            Ok(entries) => entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         names.sort();
         names
     }

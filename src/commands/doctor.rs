@@ -12,6 +12,7 @@ use std::process::{Command, ExitCode, Stdio};
 use crate::context::Context;
 use crate::error::{one_line, Result};
 use crate::exit;
+use crate::worktree;
 
 /// How serious a finding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +61,13 @@ impl Finding {
 pub type DoctorCheck = fn(&Context) -> Vec<Finding>;
 
 /// The checks of plan 01, in output order.
-pub const CORE_CHECKS: &[DoctorCheck] = &[check_git, check_docker, check_act, check_engine];
+pub const CORE_CHECKS: &[DoctorCheck] = &[
+    check_git,
+    check_clone,
+    check_docker,
+    check_act,
+    check_engine,
+];
 
 pub fn run(ctx: &Context) -> Result<ExitCode> {
     let findings: Vec<Finding> = CORE_CHECKS
@@ -152,6 +159,55 @@ fn check_git(ctx: &Context) -> Vec<Finding> {
         Ok(version) => Finding::ok("git", version),
         Err(err) => Finding::fail("git", err.to_string()),
     }]
+}
+
+/// Kinds of clones in which checks or batches lack something. Silent for an
+/// ordinary one.
+fn check_clone(ctx: &Context) -> Vec<Finding> {
+    let git = ctx.shared_git();
+    let mut findings = Vec::new();
+    if worktree::is_partial_clone(&git) {
+        findings.push(Finding::warn(
+            "partial clone",
+            format!(
+                "files that are not on this machine cannot be checked or merged; {}",
+                worktree::PARTIAL_CLONE_HELP
+            ),
+        ));
+    }
+    if ctx.repo.common_dir.join("shallow").is_file() {
+        findings.push(Finding::warn(
+            "shallow clone",
+            "checks work, but a branch whose common history with the target is cut off cannot be merged into a batch; `git fetch --unshallow` completes it",
+        ));
+    }
+    let tracked = |pattern: &str| {
+        git.run(["ls-tree", "-r", "HEAD"])
+            .is_ok_and(|text| text.lines().any(|line| line.starts_with(pattern)))
+    };
+    if tracked("160000 ") {
+        findings.push(Finding::warn(
+            "submodules",
+            "local checks do not fill submodules in: a commit whose workflows or scripts mention submodules is unknown and goes to GitHub on its own",
+        ));
+    }
+    let uses_lfs = git
+        .run_unchecked([
+            "grep",
+            "--quiet",
+            "filter=lfs",
+            "HEAD",
+            "--",
+            "*.gitattributes",
+        ])
+        .is_ok_and(|output| output.success());
+    if uses_lfs && !matches!(probe("git", &["lfs", "version"]), Probe::Ok(_)) {
+        findings.push(Finding::warn(
+            "git lfs",
+            "the repository uses Git LFS and `git lfs` is not installed: checks see pointer files instead of the content",
+        ));
+    }
+    findings
 }
 
 fn check_docker(_ctx: &Context) -> Vec<Finding> {

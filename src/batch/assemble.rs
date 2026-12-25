@@ -188,7 +188,11 @@ fn fetch_target(ctx: &Context) -> Result<(TargetRef, Vec<String>)> {
             "+refs/heads/{0}:refs/remotes/{1}/{0}",
             target.branch, target.remote
         );
-        let fetched = git.run([
+        super::notice(&format!(
+            "fetching {}/{} before assembling a batch",
+            target.remote, target.branch
+        ));
+        let fetched = git.run_network([
             "fetch",
             "--quiet",
             "--no-tags",
@@ -347,6 +351,17 @@ impl Workspace {
                 MergeResult::Merged(head)
             });
         }
+        // 1 is a conflict. Anything else is git failing (objects that are
+        // not here, a full disk): nothing the branch can be blamed for,
+        // except that it shares no history with the target.
+        let unrelated = output.stderr.contains("unrelated histories");
+        if output.code != Some(1) && !unrelated {
+            return Err(Error::other(format!(
+                "cannot merge {}: {}",
+                entry.branch,
+                one_line(&output.stderr)
+            )));
+        }
         let unmerged = self
             .git
             .run(["diff", "--name-only", "--diff-filter=U"])
@@ -354,7 +369,9 @@ impl Workspace {
         let files: Vec<&str> = unmerged.lines().filter(|line| !line.is_empty()).collect();
         let detail = if files.is_empty() {
             let message = one_line(&output.stderr);
-            if message.is_empty() {
+            if unrelated && self.scratch.path().join(".git/shallow").is_file() {
+                format!("{message} (this is a shallow clone and the common history is not in it: `git fetch --unshallow`)")
+            } else if message.is_empty() {
                 one_line(&output.stdout)
             } else {
                 message
@@ -505,6 +522,34 @@ impl Checked {
             None => format!("the run was {}", self.verdict),
         }
     }
+}
+
+/// Does this run show that the failure of `red` is not there? Yes when
+/// every job that was red in `red` is green in it, nothing is red, and
+/// whatever else is unknown is about the job itself. That is all a bisect
+/// asks: a job nobody can judge here (`act.not_local`, a macOS runner) is
+/// unknown with and without the culprit, and must not hide who it is.
+/// It is no green that could be sent.
+fn without_the_failure(checked: &Checked, red: &Checked) -> bool {
+    let (Some(now), Some(red)) = (&checked.result, &red.result) else {
+        return false;
+    };
+    let mut failed = red
+        .jobs
+        .iter()
+        .filter(|job| job.status() == JobStatus::Red)
+        .peekable();
+    failed.peek().is_some()
+        && failed.all(|failed| {
+            now.jobs
+                .iter()
+                .any(|job| job.job_id == failed.job_id && job.status() == JobStatus::Green)
+        })
+        && now.jobs.iter().all(|job| match job.status() {
+            JobStatus::Red => false,
+            JobStatus::Unknown => triggers::tolerable_reason(job.reason_code()),
+            JobStatus::Green | JobStatus::Skipped => true,
+        })
 }
 
 /// The verdict of a run on the merge of `members`, as it counts for the
@@ -811,6 +856,7 @@ impl Run<'_> {
                     hi = mid;
                     red = checked;
                 }
+                Verdict::Unknown if without_the_failure(&checked, &red) => lo = mid,
                 Verdict::Unknown => {
                     return Ok(Bisected::Unknown(format!(
                         "a bisect run on {} could not be judged: {}",
@@ -827,6 +873,7 @@ impl Run<'_> {
             match target.verdict {
                 Verdict::Green => {}
                 Verdict::Red => return Ok(Bisected::TargetRed(target.why())),
+                Verdict::Unknown if without_the_failure(&target, &red) => {}
                 Verdict::Unknown => {
                     return Ok(Bisected::Unknown(format!(
                         "{} alone could not be judged: {}",
@@ -984,6 +1031,15 @@ impl Run<'_> {
                 Verdict::Red => match self.bisect(cands, st, &checked)? {
                     Bisected::Culprit(culprit) => {
                         st.set.retain(|idx| *idx != culprit.idx);
+                        // Whoever conflicted after the culprit was merged
+                        // may only conflict with the culprit: try again
+                        // without it, in its old place.
+                        let (again, stays): (Vec<_>, Vec<_>) = std::mem::take(&mut st.conflicts)
+                            .into_iter()
+                            .partition(|conflict| conflict.after.contains(&culprit.idx));
+                        st.conflicts = stays;
+                        st.set.extend(again.iter().map(|conflict| conflict.idx));
+                        st.set.sort_unstable();
                         st.culprits.push(culprit);
                         st.first = false;
                     }
@@ -1104,13 +1160,25 @@ impl Run<'_> {
                 }
             }
         };
+        // A conflict is only a fact about a branch when what it conflicts
+        // with is going to land: the target, or branches of this batch.
+        // Without them it may merge, so it stays where it is (at the
+        // bisect limit: held, like the others that were left out).
+        let members = batch.as_ref().map(Checked::members).unwrap_or_default();
+        let (conflicts, open): (Vec<_>, Vec<_>) = st
+            .conflicts
+            .into_iter()
+            .partition(|conflict| conflict.after.iter().all(|idx| members.contains(idx)));
+        if outcome == Outcome::ReadyPartial {
+            limit_held.extend(open.iter().map(|conflict| conflict.idx));
+        }
         Ok(Plan {
             outcome,
             note,
             batch,
             last: st.last,
             landed,
-            conflicts: st.conflicts,
+            conflicts,
             culprits: st.culprits,
             limit_held,
         })
@@ -1286,7 +1354,7 @@ impl Run<'_> {
             let _lock = self.ctx.lock()?;
             // Branches that moved since the pool was read leave their
             // state here, so the checks below see them.
-            queue.requeue_stale(&self.ctx.git())?;
+            queue.requeue_stale(&self.ctx.shared_git())?;
             queue.atomic(|| {
                 // A batch must contain exactly what the queue says: every
                 // member still pooled at the commit that was merged.
@@ -1439,7 +1507,7 @@ pub(super) fn assemble_locked(
     let read_pool = || -> Result<Vec<Entry>> {
         let _lock = ctx.lock()?;
         // Never merge a commit its branch has left.
-        queue.requeue_stale(&ctx.git())?;
+        queue.requeue_stale(&ctx.shared_git())?;
         triggers::candidates(ctx, &queue)
     };
 
@@ -1546,6 +1614,12 @@ pub(super) fn assemble_locked(
 /// How long an automatic trigger leaves a pool alone after an assembly of
 /// exactly that pool on exactly that target ended without a batch.
 pub const RETRY_AFTER_FAILURE_SECONDS: i64 = 30 * 60;
+
+/// Forget the last failure, so an automatic trigger tries the same pool
+/// again now.
+pub(super) fn forget_failure(queue: &Queue) -> Result<()> {
+    meta_set(queue.conn(), LAST_FAILURE_KEY, "")
+}
 
 /// True when an automatic trigger should not start an assembly right now:
 /// the last one ended without a batch, the pool and the target are still

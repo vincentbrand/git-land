@@ -11,7 +11,9 @@ mod common;
 
 use std::collections::HashSet;
 
-use batch_support::{member, with_outcome, Answer, Rig, Script, Seen, T0, TRIGGERS_OFF};
+use batch_support::{
+    job, mac_unknown_jobs, member, with_outcome, Answer, Rig, Script, Seen, T0, TRIGGERS_OFF,
+};
 use git_land::batch::{self, BatchState, MemberOutcome, Outcome};
 use git_land::engine::Verdict;
 use git_land::queue::State;
@@ -678,4 +680,118 @@ fn bisect_terminates_when_every_branch_is_a_culprit() {
         );
     }
     assert_no_tree_rechecked(&script);
+}
+
+#[test]
+fn a_branch_that_only_conflicts_with_the_culprit_joins_the_batch() {
+    let rig = Rig::new(TRIGGERS_OFF);
+    // b clashes with a; c changes the same file as b and nothing else.
+    rig.repo.branch("agent/a", &[("a.txt", "a\n")]);
+    rig.repo
+        .branch("agent/b", &[("b.txt", "b\n"), ("shared.txt", "from b\n")]);
+    rig.repo
+        .branch("agent/c", &[("c.txt", "c\n"), ("shared.txt", "from c\n")]);
+    // d conflicts with a, which does land: that one is a conflict.
+    rig.repo.branch("agent/d", &[("a.txt", "from d\n")]);
+    for (at, name) in ["a", "b", "c", "d"].iter().enumerate() {
+        rig.green(&format!("agent/{name}"), T0 + at as i64);
+    }
+    let script = Script::new(|seen| {
+        if seen.has_all(&["a.txt", "b.txt"]) {
+            Answer::Red
+        } else {
+            Answer::Green
+        }
+    });
+    let done = rig.go(T0 + 100, &script);
+    assert!(done.is_ready(), "{done:?}");
+    assert_eq!(
+        with_outcome(&done.members, MemberOutcome::Included),
+        agent(&["a", "c"])
+    );
+    assert_eq!(
+        with_outcome(&done.members, MemberOutcome::DroppedClash),
+        agent(&["b"])
+    );
+    assert_eq!(
+        with_outcome(&done.members, MemberOutcome::DroppedConflict),
+        agent(&["d"])
+    );
+    assert_eq!(rig.state("agent/c"), State::Batched);
+    assert_eq!(rig.state("agent/d"), State::Conflict);
+}
+
+#[test]
+fn without_a_batch_a_conflict_between_pooled_branches_blames_nobody() {
+    let rig = Rig::new(TRIGGERS_OFF);
+    rig.repo.branch("agent/a", &[("shared.txt", "from a\n")]);
+    rig.repo.branch("agent/b", &[("shared.txt", "from b\n")]);
+    rig.green("agent/a", T0);
+    rig.green("agent/b", T0 + 1);
+    // a may still turn out not to land; then b has nothing to rebase on.
+    let done = rig.go(T0 + 100, &Script::new(|_| Answer::Unknown));
+    assert!(!done.is_ready());
+    assert_eq!(rig.pool(), agent(&["a", "b"]));
+}
+
+/// A job nobody can judge here is unknown in every run, the one on the
+/// target included. That says nothing about the job that failed.
+#[test]
+fn a_job_that_is_always_unknown_does_not_hide_the_culprit() {
+    let config =
+        "[batch]\nmax_commits = 0\nmax_lines = 0\nmax_age_hours = 0\nunknown_joins_batch = true\n";
+    let rig = Rig::new(config);
+    for (at, name) in ["a", "bad", "c"].iter().enumerate() {
+        let branch = format!("agent/{name}");
+        rig.branch(&branch, &format!("{name}.txt"));
+        rig.checked(&branch, T0 + at as i64, mac_unknown_jobs());
+    }
+    let script = Script::new(|seen| {
+        let mut jobs = mac_unknown_jobs();
+        if seen.has("bad.txt") {
+            jobs[1] = job("test", Verdict::Red, Some("step-failed: no"));
+        }
+        Answer::Jobs(jobs)
+    });
+    let assembly = rig.go(T0 + 100, &script);
+    assert!(assembly.is_ready(), "{:?}", assembly.batch);
+    assert_eq!(
+        with_outcome(&assembly.members, MemberOutcome::Included),
+        agent(&["a", "c"])
+    );
+    assert_eq!(rig.state("agent/bad"), State::Red);
+}
+
+/// It does count when it is the failing job that cannot be judged on the
+/// target, or when the machine is the reason.
+#[test]
+fn an_unknown_that_could_be_the_failure_still_blames_nobody() {
+    for on_target in [
+        job(
+            "test",
+            Verdict::Unknown,
+            Some("missing-secret: secrets.X is not there"),
+        ),
+        job(
+            "other",
+            Verdict::Unknown,
+            Some("infra-docker-unavailable: gone"),
+        ),
+    ] {
+        let rig = Rig::new(TRIGGERS_OFF);
+        pool(&rig, &["bad"]);
+        let script = Script::new(move |seen| {
+            if seen.has("bad.txt") {
+                Answer::Jobs(vec![
+                    job("lint", Verdict::Green, None),
+                    job("test", Verdict::Red, Some("step-failed: no")),
+                ])
+            } else {
+                Answer::Jobs(vec![job("lint", Verdict::Green, None), on_target.clone()])
+            }
+        });
+        let assembly = rig.go(T0 + 100, &script);
+        assert!(!assembly.is_ready());
+        assert_eq!(rig.state("agent/bad"), State::Green, "still in the pool");
+    }
 }

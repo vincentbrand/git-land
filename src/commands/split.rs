@@ -15,7 +15,7 @@
 //!
 //! | Code | Meaning |
 //! |---|---|
-//! | 0 | every branch that was to be sent has its PR |
+//! | 0 | every branch that was to be sent has its PR, or the batch turned out to be merged on GitHub and has landed |
 //! | 1 | the batch was given up, but a branch has no PR yet (the output says why; the next `git land go` or the runner continues) |
 //! | 4 | nothing was changed: no such batch, the batch did not fail on GitHub, or the command could not run |
 
@@ -29,6 +29,16 @@ use crate::handoff;
 
 pub fn run(ctx: &Context, args: &BatchArgs) -> Result<ExitCode> {
     let report = handoff::split(ctx, &args.batch)?;
+    if report.already_merged {
+        println!(
+            "batch {}: its pull request was merged on GitHub; it has landed and nothing was split",
+            report.batch
+        );
+        for line in report.step.lines() {
+            println!("handoff:   {line}");
+        }
+        return Ok(ExitCode::from(exit::OK));
+    }
     println!(
         "batch {}: given up; {}",
         report.batch,

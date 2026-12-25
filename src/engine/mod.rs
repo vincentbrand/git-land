@@ -320,7 +320,7 @@ pub fn cached_for_tree_with(
     let Some(version) = runner::act_version(&ctx.act_binary()) else {
         return Ok(None);
     };
-    let Some(key) = cache::key(ctx, tree, &version)? else {
+    let Some(key) = cache::key(ctx, &ctx.git(), tree, &version)? else {
         return Ok(None);
     };
     let Some(mut result) = cache::lookup(ctx, &key)? else {
@@ -433,10 +433,17 @@ pub fn check_commit_with(
     let binary = ctx.act_binary();
     let version = runner::act_version(&binary);
     let key = match &version {
-        Some(version) => cache::key(ctx, &tree, version)?,
+        Some(version) => cache::key(ctx, &git, &tree, version)?,
         None => None,
     };
-    if let (false, Some(key)) = (opts.no_cache, &key) {
+    // Without the submodules a job needs, neither red nor green means
+    // anything (nor does a result stored before this was looked at).
+    let unfilled = if planned.jobs.is_empty() {
+        Vec::new()
+    } else {
+        crate::worktree::unfilled_submodules(&git, workdir)?
+    };
+    if let (false, true, Some(key)) = (opts.no_cache, unfilled.is_empty(), &key) {
         if let Some(mut result) = cache::lookup(ctx, key)? {
             result.commit = wanted;
             apply_overrides(&mut result, overrides)?;
@@ -469,6 +476,20 @@ pub fn check_commit_with(
         .map_err(|err| Error::path("write", &path, err))?;
         Ok(path)
     };
+
+    if !unfilled.is_empty() {
+        let text = format!(
+            "the commit uses submodules and local checks do not fill them in ({}): only GitHub can judge this",
+            unfilled.join(", ")
+        );
+        let log = note(&text)?;
+        let jobs = planned
+            .jobs
+            .iter()
+            .map(|job| unknown_job(job, reason::SUBMODULES_MISSING, &text))
+            .collect();
+        return Ok(finish(jobs, log));
+    }
 
     if planned.jobs.is_empty() {
         let why = planned.empty_reason.unwrap_or_else(|| {
@@ -570,10 +591,17 @@ pub fn check_commit_with(
                     .reason_code()
                     .is_some_and(reason::reason_is_deterministic)
         });
-    // The key is taken again: an image the run pulled has its id now.
-    if let (Some(_), Some(version)) = (&key, &version) {
-        if let Some(key) = cache::key(ctx, &tree, version)? {
-            cache::record(ctx, &key, &mut result, deterministic)?;
+    // The key is taken again: an image the run pulled has its id now. When
+    // anything else changed meanwhile (an image tag moved, the secrets file
+    // was edited) nobody knows what the run used, and nothing is stored.
+    // Nor is the result of a job that reads the commit history: it does
+    // not belong to the tree alone.
+    if let (Some(before), Some(version)) = (&key, &version) {
+        if let Some(after) = cache::key(ctx, &git, &tree, version)? {
+            if cache::same_inputs(before, &after) {
+                let storable = deterministic && !planned.reads_history;
+                cache::record(ctx, &after, &mut result, storable)?;
+            }
         }
     }
     apply_overrides(&mut result, overrides)?;

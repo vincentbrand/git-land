@@ -41,7 +41,7 @@ impl TargetRef {
 /// git in the shared git directory: independent of whatever is checked
 /// out where the command was started.
 pub(super) fn main_git(ctx: &Context) -> Git {
-    ctx.git_in(&ctx.repo.common_dir)
+    ctx.shared_git()
 }
 
 /// The target as it is known locally right now, without fetching:

@@ -109,8 +109,8 @@
 <div class="table-scroll"><table>
 <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td><code>0</code></td><td>Success. For <code>check</code>: green. For <code>go</code>: a batch is ready. For <code>retry</code> / <code>split</code>: the replacement is on GitHub.</td></tr>
-<tr><td><code>1</code></td><td>For <code>check</code>: red. For <code>go</code>: no batch (empty pool, or nothing survived). For <code>retry</code> / <code>split</code>: the batch was given up but not everything was sent yet. For <code>doctor</code>: a required tool is missing. For the gate: push refused.</td></tr>
+<tr><td><code>0</code></td><td>Success. For <code>check</code>: green. For <code>go</code>: a batch is ready. For <code>retry</code> / <code>split</code>: the replacement is on GitHub, or the batch turned out to be merged already and has landed.</td></tr>
+<tr><td><code>1</code></td><td>For <code>check</code>: red. For <code>go</code>: no batch (empty pool, nothing survived, or with <code>handoff.auto_merge</code> an earlier batch is still undecided on GitHub). For <code>retry</code> / <code>split</code>: the batch was given up but not everything was sent yet. For <code>doctor</code>: a required tool is missing. For the gate: push refused.</td></tr>
 <tr><td><code>2</code></td><td>For <code>check</code>: unknown. For <code>go</code>: the deciding run on the merged batch stayed unknown.</td></tr>
 <tr><td><code>4</code></td><td>The command could not do its work (bad settings, not in a repository, git failed, another assembly or runner is already busy). One line on stderr says why. Nothing was changed.</td></tr>
 <tr><td><code>64</code></td><td>The command line was wrong (unknown option, missing argument).</td></tr>
@@ -214,10 +214,10 @@ next:          fix the failure, commit to agent/broken-test and run `git land ad
 <tr><td><code>infra-docker-unavailable</code>, <code>infra-image-pull-failed</code>, <code>timeout</code>, <code>act-not-runnable</code></td><td>Your machine had a problem: Docker down, image missing, run took too long, <code>act</code> not found</td><td>Yes: fix the machine, then <code>remove</code> and <code>add</code> again. These are never cached.</td></tr>
 <tr><td><code>unrecognised-output</code></td><td><code>act</code> printed something the tool does not understand</td><td>Look at the log. Often a newer <code>act</code> version.</td></tr>
 </tbody></table></div>
-<p>The full list has 37 codes; it is in <code>src/engine/reason.rs</code>. Codes never change meaning.</p>
+<p>The full list is in <code>src/engine/reason.rs</code>. Codes never change meaning.</p>
 <h3>What happens to an unknown branch</h3>
 <p>It is pushed under its own name and gets an ordinary pull request with the label <code>land:unverified-locally</code>, so GitHub judges it. Its state becomes <code>regular</code>, and <code>landed</code> once that pull request is merged. If GitHub says red, the pull request stays open and <code>git land status</code> shows it; commit a fix and <code>git land add</code> again, and the same pull request is updated.</p>
-<p>One exception: an unknown that is the machine's fault (Docker down, image missing, timeout) is <em>not</em> sent. Sending it would turn a local outage into paid runs. It is tried again locally twice, five minutes apart, and then held with a reason that says how to release it.</p>
+<p>One exception: an unknown that is the machine's fault (Docker down, image missing, timeout) is <em>not</em> sent. Sending it would turn a local outage into paid runs. While Docker is not running nothing is checked at all: the branch stays <code>queued</code> and goes on when Docker is back. For other causes it is tried again locally twice, five minutes apart, and then held with a reason that says how to release it.</p>
 
 <h2 id="gate">When a push is refused</h2>
 <p>After <code>git land init</code>, a normal <code>git push</code> to your main remote is checked by the gate first:</p>
@@ -329,11 +329,14 @@ handoff:   sent batch 3 at 45e501c: https://github.com/you/project/pull/3</pre><
 <thead><tr><th>GitHub says</th><th>The batch becomes</th><th>Its branches</th></tr></thead>
 <tbody>
 <tr><td>Merged</td><td><span class="chip green">landed</span></td><td><code>landed</code>. The local <code>land/batch-N</code> branch is removed. Your own branches are kept unless <code>handoff.delete_landed_branches</code> is on.</td></tr>
-<tr><td>Checks green</td><td>stays <code>handed-off</code></td><td>Wait for a person to merge; with <code>handoff.auto_merge</code> git land merges it itself.</td></tr>
+<tr><td>Checks green</td><td>stays <code>handed-off</code></td><td>Wait for a person to merge; with <code>handoff.auto_merge</code> git land merges it itself, unless the repository allows no merge commits. If <code>develop</code> has moved since the batch was built, git land gives it up and sends its branches again, built on the new <code>develop</code>; after three times in a row it waits for a person and <code>status</code> says so.</td></tr>
 <tr><td>Checks red</td><td><span class="chip red">github-failed</span></td><td>Back to <code>green (held)</code>. The pull request stays open. You decide: <code>retry</code> or <code>split</code>.</td></tr>
 <tr><td>Closed without merging</td><td><span class="chip red">github-failed</span></td><td>Back to <code>green (held)</code>. The pull request is never re-opened.</td></tr>
 <tr><td>No checks ran at all</td><td>stays <code>handed-off</code></td><td>A warning on every step: your workflows probably do not react to pull requests into <code>develop</code>.</td></tr>
 </tbody></table></div>
+
+<p>With <code>handoff.auto_merge</code> one batch is on GitHub at a time, because the next one has to be tested on top of it. Until it is decided, <code>git land go</code> leaves the branches in the pool and says what they wait for; a batch the runner assembled meanwhile stays <code>ready</code>, and is built again if <code>develop</code> has moved. Pull requests of single branches are not merged in that time either: that would move <code>develop</code> away from under the batch.</p>
+<p>If somebody opened a pull request by hand for a branch that is also in the queue, git land follows it, and the branch lands when it is merged. It does not merge, close or label that pull request, and pushes nothing to it; <code>status</code> says whose it is.</p>
 
 <h3 id="github-red">When GitHub says red although everything was green locally</h3>
 <div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land status</span></div><pre>agent/ok-3   b5249d3  <span class="ok">green</span> (held)  <span class="ok">green</span>  0s  batch 2 failed on GitHub: test-python; the PR stays open
@@ -383,7 +386,7 @@ handoff:   closed https://github.com/you/project/pull/3</pre></div>
 <tr><td><code>git land run --max-iterations N</code></td><td>N passes, then exit.</td></tr>
 <tr><td><code>git land run --poll-ms MS</code></td><td>Overrides the pause between passes.</td></tr>
 <tr><td><code>git land run --install</code></td><td>Registers the runner as a user service: a launchd agent in <code>~/Library/LaunchAgents/</code> on macOS, a systemd user unit in <code>~/.config/systemd/user/</code> on Linux. It restarts on failure and survives logout. One service per repository.</td></tr>
-<tr><td><code>git land run --uninstall</code></td><td>Removes that service.</td></tr>
+<tr><td><code>git land run --uninstall</code></td><td>Removes that service. In a copy of a repository the service of the original stays.</td></tr>
 </tbody></table></div>
 <div class="term"><div class="term-bar"><i></i><i></i><i></i><span>git land run --once, on the demo repository with ten branches</span></div><pre><span class="p">$ </span><span class="cmd">git land run --once</span>
 git-land: trigger reached (commits 7/6): assembling a batch from 6 pooled branches

@@ -55,9 +55,9 @@
 <tr><td>Triggers, assembly, conflict drop, bisect, <code>go</code>, <code>go --dry-run</code></td><td><span class="chip green">run for real</span> including a merge conflict and a fails-only-in-combination branch</td></tr>
 <tr><td>Push gate</td><td><span class="chip green">run for real</span> a direct push is refused; git land's own pushes pass</td></tr>
 <tr><td>Runner (<code>run --once</code>), log, pickup</td><td><span class="chip green">run for real</span></td></tr>
-<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>split</code></td><td><span class="chip amber">run against a stand-in</span> the project's scripted replacement for <code>gh</code>, which answers like GitHub without the network. Not against github.com.</td></tr>
+<tr><td>Pull requests, following GitHub, <code>landed</code>, <code>github-failed</code>, <code>retry</code>, <code>split</code>, <code>auto_merge</code>, drift demotion, the runner</td><td><span class="chip green">run for real</span> on github.com, in a public repository with GitHub's runners and a private one with Ubicloud's. See <code>docs/e2e-results.md</code>.</td></tr>
 <tr><td><code>skips</code> and <code>report</code> output</td><td><span class="chip green">run for real</span> on the demo data; the skip list and drift tables were empty</td></tr>
-<tr><td><code>retry</code>, <code>auto_merge</code>, <code>run --install</code>, drift demotion, a learned skip</td><td><span class="chip grey">from the code</span> described from the source and its tests, not executed for this manual</td></tr>
+<tr><td><code>run --install</code>, a learned skip</td><td><span class="chip grey">from the code</span> described from the source and its tests, not executed for this manual</td></tr>
 </tbody></table></div>
 
 <h2 id="first-day">What surprises people on day one</h2>
@@ -68,6 +68,7 @@
 <tr><td><strong>Plain <code>git push</code> stops working</strong></td><td>After <code>git land init</code> the gate refuses direct pushes to the main remote.</td><td>That is the design. Use <code>git land add</code>, or the runner. <a href="getting-started.html#gate-warning">Details.</a></td></tr>
 <tr><td><strong>No runner image, no result</strong></td><td>Every job is unknown with <code>no-platform-map</code>.</td><td><a href="getting-started.html#platforms">Map your runner labels.</a></td></tr>
 <tr><td><strong>Nothing happens after <code>add</code></strong></td><td>Branches stay <code>queued</code>.</td><td>No runner is up. Start <code>git land run</code>, or run <code>git land work</code> once.</td></tr>
+<tr><td><strong>A brand-new repository runs nothing</strong></td><td>The first batch pull request stays at “waiting for checks”. Seen twice, in two repositories created minutes earlier: GitHub started no run for a pull request until a commit had been pushed to some other branch there.</td><td>Push any small commit to a new branch, then close and reopen the pull request. Older repositories do not have this.</td></tr>
 <tr><td><strong>Two paid runs per batch</strong></td><td>Workflows that react to both <code>push</code> and <code>pull_request</code> run twice for the batch branch.</td><td><code>git land doctor</code> warns. Limit <code>push</code> to your long-lived branches.</td></tr>
 </tbody></table></div>
 
@@ -98,14 +99,18 @@
 <h2 id="act">How far the local test can be trusted</h2>
 <p><code>act</code> imitates GitHub's runners. It is not GitHub's runners. The project treats this honestly, but the evidence behind the rules is narrow:</p>
 <ul>
-  <li><strong>One version, one platform.</strong> All behaviour was recorded with <code>act</code> 0.2.89 on macOS on Apple silicon with Docker Desktop. Linux hosts and other versions were not tried.</li>
+  <li><strong>One version, one platform.</strong> All behaviour was recorded with <code>act</code> 0.2.89 on macOS on Apple silicon with Docker Desktop; the same version is tested on Linux x64 with every change. Other versions were not tried.</li>
   <li><strong>Matching on wording.</strong> The classifier recognises messages by fragments of text. A new <code>act</code> release that rewords a message produces “unknown” (safe), never a false green, but it can quietly raise your unknown rate.</li>
-  <li><strong>Toy workloads only.</strong> The experiments used a slim image and trivial steps. No real build, no large repository. <code>act</code> copies the whole checkout into every job, so big repositories may be slow.</li>
+  <li><strong>Mostly small workloads.</strong> The experiments used a slim image and trivial steps; since then a real documentation site was built with it and gave the same answers as GitHub. No large repository yet. <code>act</code> copies the whole checkout into every job, so big repositories may be slow.</li>
   <li><strong>Runner images differ from GitHub's.</strong> The image you map to <code>ubuntu-latest</code> is not the machine GitHub uses. Missing tools in your image show up as red tests locally that would be green on GitHub.</li>
+  <li><strong>Another processor.</strong> On a Mac with Apple silicon the jobs run on arm64 Linux. GitHub's standard runners, and most others, are x64. Code, images or downloads that only work on one of the two can pass here and fail there.</li>
+  <li><strong>What a script does is not visible.</strong> git land reads the workflow files and local composite actions. When a step runs <code>make ci</code>, whatever that script asks of git, the environment or the network is not seen.</li>
   <li><strong>Things <code>act</code> silently ignores:</strong> job-level time limits, path and branch filters on triggers, <code>concurrency</code> groups. A job that GitHub would not even start may run locally, and the reverse.</li>
-  <li><strong>Never examined:</strong> a full disk, Docker dying mid-run, network loss mid-run, composite actions, <code>docker://</code> actions, workflows called from other repositories, parallel checks with service containers on fixed ports.</li>
+  <li><strong>Submodules are not filled in.</strong> A commit whose workflows or scripts mention submodules is unknown and goes to GitHub on its own. Partial clones (<code>git clone --filter</code>) have to be completed first; <code>git land doctor</code> says how.</li>
+  <li><strong>Never examined:</strong> a full disk, Docker dying mid-run, network loss mid-run, <code>docker://</code> actions, workflows called from other repositories, parallel checks with service containers on fixed ports.</li>
 </ul>
 <p>The safety net for all of this is unchanged: GitHub still runs the batch before anything is merged. A wrong local green costs a failed batch, not a broken <code>develop</code>.</p>
+<p>One gap remains, and only GitHub can close it. GitHub does not test a pull request again when <code>develop</code> moves, so two pull requests that are green side by side can be red together. With <code>handoff.auto_merge</code> git land sends one batch at a time and merges it only onto the <code>develop</code> it was tested on. It cannot protect you when a <em>person</em> merges an outdated pull request, and pull requests of unknown branches are merged without that condition, because their merge was never tested locally. The GitHub rule “require branches to be up to date” covers these; private repositories on the Free plan do not have it.</p>
 
 <h2 id="risks">Risks in the design itself</h2>
 <p>The first five come from the project's own risk list. The rest are observations made while writing this manual; the plans do not address them.</p>
@@ -118,6 +123,7 @@
 <tr><td><strong>A large batch fails</strong></td><td>Everything in it waits until someone decides.</td><td>Small batch triggers; <code>git land retry</code> and <code>split</code>. A split costs one run per branch.</td></tr>
 <tr><td><strong>Branches conflict when merged</strong></td><td>A branch is dropped from the batch and must be rebased.</td><td>The rest of the batch continues. <code>status</code> names the files and says to rebase.</td></tr>
 <tr><td><strong>Changes land later</strong></td><td>A green branch waits for a trigger: by default up to 20 commits, 500 lines or 6 hours. Work that used to merge in minutes may take hours.</td><td>Lower the triggers, or type <code>git land go</code>.</td></tr>
+<tr><td><strong>One open batch holds up the next</strong></td><td>With <code>handoff.auto_merge</code> no batch is sent while another is undecided. If that one waits for a person, so does everything behind it.</td><td><code>go</code>, <code>status</code> and the runner's log name the batch, the cause and the way out (<code>retry</code>, <code>split</code>, or merge it on GitHub).</td></tr>
 <tr><td><strong>Code review loses its unit</strong></td><td>Twenty branches arrive as one pull request. Reviewing change by change on GitHub is no longer the natural flow, and the plans do not say where human review happens.</td><td>Decide this before going live. Reviewing before <code>add</code> is one option.</td></tr>
 <tr><td><strong>Untrusted code runs on your computer</strong></td><td>Tests of AI-written branches run in Docker on your machine instead of on GitHub's disposable runners. The project's notes say <code>act</code> mounts the host's Docker socket into job containers by default, which is a wide door.</td><td>The GitHub token is blanked by default. Beyond that: do not put valuable secrets in <code>secrets_file</code>, and consider a dedicated machine or user account.</td></tr>
 <tr><td><strong>The cost moves, it does not vanish</strong></td><td>Runner minutes become local CPU time, electricity, disk for images and a busy laptop.</td><td>Usually far cheaper than hosted runners, but not free, and not measured.</td></tr>
@@ -127,7 +133,7 @@
 <h2 id="open">Questions the design has not settled</h2>
 <ol>
   <li><strong>A job that is unknown on every branch.</strong> See <a href="#unknown-rate">above</a>. Decided per repository; default is strict.</li>
-  <li><strong>Merge style of the batch pull request.</strong> The plans assume a merge commit, which keeps each branch visible in history. Squashing is the alternative.</li>
+  <li><strong>Merge style of the batch pull request.</strong> The plans assume a merge commit, which keeps each branch visible in history. Squashing is the alternative. git land itself merges only with a merge commit: in a repository that does not allow them, <code>handoff.auto_merge</code> cannot work, and the green pull request waits for a person (a squash merge there is recognised as landed). <code>doctor</code> does not check the setting, because it never uses the network.</li>
   <li><strong>Who merges the batch.</strong> Auto-merge when GitHub is green, or a human click. A setting (<code>handoff.auto_merge</code>), off by default.</li>
   <li><strong>Which real lock.</strong> No credentials for agents, a GitHub ruleset, or both.</li>
   <li><strong>The final batch check comes back unknown.</strong> Implemented as: run once more without cache, then leave the pool as it is and report.</li>

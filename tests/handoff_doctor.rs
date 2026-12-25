@@ -300,7 +300,14 @@ fn double_runs_are_detected_across_trigger_shapes() {
             "{hit}"
         );
     }
-    for (name, _) in &singles {
+    // Runs for the batch, but only on push: a local check never sees it.
+    let push_only = ["push-only.yml", "other-base.yml"];
+    for name in push_only {
+        let hit = found.iter().find(|line| line.contains(&format!("{name}:")));
+        let hit = hit.unwrap_or_else(|| panic!("{name} not reported:\n{}", run.stdout));
+        assert!(hit.contains("a local check does not"), "{hit}");
+    }
+    for (name, _) in singles.iter().filter(|(name, _)| !push_only.contains(name)) {
         assert!(
             !found.iter().any(|line| line.contains(&format!("{name}:"))),
             "{name} wrongly reported:\n{}",
@@ -313,7 +320,7 @@ fn double_runs_are_detected_across_trigger_shapes() {
         .unwrap();
     assert!(broken.contains("cannot read the triggers"), "{broken}");
     assert!(!run.stdout.contains("notes.txt"));
-    assert_eq!(found.len(), doubles.len() + 1);
+    assert_eq!(found.len(), doubles.len() + push_only.len() + 1);
 }
 
 #[test]
@@ -360,5 +367,38 @@ fn workflows_that_never_run_for_a_batch_are_a_warning() {
     assert!(
         workflows.contains("GitHub would never check a batch"),
         "{workflows}"
+    );
+}
+
+/// The network can go away in the middle of a call.
+#[test]
+fn a_gh_that_never_answers_is_stopped() {
+    let repo = TestRepo::new();
+    let path = path_dir(&repo);
+    write_script(
+        &path,
+        "gh",
+        r#"[ "$1" = "--version" ] && echo "gh version 9.9.9" && exit 0
+exec sleep 600"#,
+    );
+    let sleep = common::find_on_path("sleep").unwrap();
+    std::os::unix::fs::symlink(sleep, path.join("sleep")).unwrap();
+    let started = std::time::Instant::now();
+    let run = repo.land_with(
+        repo.path(),
+        &["doctor"],
+        &[
+            ("PATH", path.to_str().unwrap()),
+            ("GIT_LAND_GH_TIMEOUT_SECONDS", "1"),
+        ],
+    );
+    assert!(started.elapsed().as_secs() < 300, "{:?}", started.elapsed());
+    let found = lines(&run, "gh");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("no answer within 1 s")),
+        "{}",
+        run.stdout
     );
 }

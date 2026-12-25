@@ -13,12 +13,16 @@
     "event_payload": true
   },
   "run_reason": null,
-  "overall": "green",
+  "overall": "unknown",
   "jobs": {
     "ci.yml:ctx": {
-      "verdict": "green",
-      "reason": "passed",
-      "decided_by": "output"
+      "verdict": "unknown",
+      "reason": "untrusted-context",
+      "decided_by": "preflight",
+      "from_output": {
+        "verdict": "green",
+        "reason": "passed"
+      }
     }
   },
   "note": "untracked and modified files are copied, gitignored ones are not; .git is a file"

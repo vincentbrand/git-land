@@ -48,26 +48,43 @@ Seen on the way:
 - The default `report.price_per_minute` was GitHub's old Linux rate; it is
   0.006 now.
 
+### After the hardening, private repository on Ubicloud
+
+Two reviews before the first release found false greens, unsafe merges and
+a way to lose local branches; all are fixed with regression tests. The
+combined code was then run again.
+
+- **Linux:** the tests with real `act` and the whole `e2e-local.sh --runner`
+  pass on GitHub's Ubuntu runners, and do so for every change
+  (`.github/workflows/e2e.yml`). One uncached check of the demo takes 2 s
+  there.
+- **`vincentbrand/git-land-demo-private`**, private, GitHub Free, every job
+  on `ubicloud-standard-2`, `auto_merge = true`:
+
+| What | Result |
+|---|---|
+| Batch of four | one PR, one run, merged, landed |
+| A test that fails only on GitHub | batch held, nothing merged, drift recorded |
+| `retry` after a fix | new batch and PR, old PR closed with a pointer, landed |
+| `split` | two regular PRs; the good one landed, the bad one stayed open |
+| Second drift of one job | demoted: its local green is no longer believed |
+| Background runner | a fix from a linked worktree and three more branches: two batches landed, a conflict was held, one batch was rebuilt because the target had moved |
+| SIGTERM to the runner | clean stop in 1 s; every local branch and the git config unchanged |
+
+Local verdicts for real private projects are compared with GitHub's in the
+same way: a documentation site (three commits) and a Python package agreed.
+Another Python package was red locally for two reasons outside the code:
+tests that start their own database container (`act.not_local`) and a
+dependency that exists for x64 only (see "A Mac with Apple silicon runs
+arm64" in the manual).
+
 ### Still not validated
 
-- A failed regular PR that turns green after a rerun, on real GitHub.
-- `retry`, `split` and drift on real GitHub (they pass with the stand-in).
 - The server-side lock (a ruleset or agents without credentials).
-- `git land run --install`.
-- A real project (plan 07, stages 1 to 4) and the before and after minutes.
-
-- `git-land` 0.1.0 (debug build of the working tree at 17:33, after the four
-  fix rounds of that afternoon; source last changed 17:08), `act` 0.2.89,
-  Docker 29.10.2 (Docker Desktop), macOS on Apple silicon, images
-  `python:3.12-slim` and `node:22-trixie-slim` already pulled.
-- Remote: the bare repository the demo generator creates. Nothing was pushed
-  to a network.
-- GitHub: the stand-in `tests/standins/gh` with `remote` set, so merges are
-  real merge commits in the bare repository. Real GitHub was not involved;
-  the last section lists what that leaves open.
-- Reproduce: `demo/e2e-local.sh --runner <scratch dir>`. It regenerates one
-  demo repo per scenario and asserts everything below that is marked
-  "asserted". Its final output is at the end of this file.
+- `git land run --install`: the service files are tested, a loaded service
+  is not.
+- A real project over weeks (plan 07, stages 1 to 4) and the before and
+  after minutes.
 
 ## Summary
 

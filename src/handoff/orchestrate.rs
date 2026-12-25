@@ -35,6 +35,9 @@
 //! 7. **PRs of batches that were given up** (`retry`, `split`) are closed
 //!    with a comment that points to what replaced them.
 //!
+//! `retry` and `split` first ask GitHub whether the batch was merged since
+//! the last step; then it lands and there is nothing to give up.
+//!
 //! Every network failure is a line in [`StepReport::warnings`], never a
 //! lost entry: records are written before anything is sent, every send can
 //! be repeated, and the next step resumes from the records.
@@ -59,6 +62,7 @@
 //! | batch | merged | `landed` | `landed`; the local integration branch is removed; source branches are deleted only with `handoff.delete_landed_branches` | merged |
 //! | batch | red | `github-failed` | back to `green` (`unknown` for members that joined as unknown), **held**, hold reason names the batch and the PR | stays open |
 //! | batch | green, `auto_merge` off | `handed-off` | `batched` | waits for a person |
+//! | batch | green, `auto_merge` on, but it may not or cannot be merged from here (target moved, no merge commits allowed) | `handed-off` | `batched` | waits for a person; a warning every step |
 //! | batch | nothing ran | `handed-off` | `batched` | open; a warning every step |
 //! | batch | closed without merge | `github-failed` | back to `green`, held, reason says closed | closed, never re-opened |
 //! | batch | green again after a red (re-run) | `handed-off` | `batched` again | open |
@@ -94,25 +98,85 @@
 //! on GitHub, that is taken in. While a merge is being retried the last
 //! error is in `status` (`handoff_error`).
 //!
+//! Two causes are not failures, because neither the branches nor another
+//! try can change them. The PR stays green and `handed-off`, `status` and
+//! a warning say why, and a person merges it on GitHub:
+//!
+//! - **The target moved** since the batch was built, and building it
+//!   again on its own did not help (see below).
+//! - **The repository allows no merge commits** (squash-only, or a linear
+//!   history). git land merges with a merge commit only. The refusal is
+//!   remembered, the merge is tried once per PR.
+//!
 //! A PR is merged from here only when every job of the local run has a
 //! check on GitHub (the name itself, a matrix leg of it, or with the
-//! workflow in front) and all of them succeeded. A list of checks that is
-//! green but lacks one of those jobs is not green, however long it lasts:
-//! `status` says "green but expected checks missing: …; waiting for a
-//! person". A handoff without a local job list is never merged from here.
+//! workflow in front; of the same workflow when GitHub names it) and all
+//! of them succeeded. A job that ran or could not be judged locally and
+//! was only skipped on GitHub was judged by nobody and counts as missing;
+//! a job its own condition skipped locally may be skipped there too. A
+//! list of checks that is green but lacks one of those jobs is not green,
+//! however long it lasts: `status` says "green but expected checks
+//! missing: …; waiting for a person". A handoff without a local job list
+//! is never merged from here.
+//!
+//! Checks count only while the PR's head is the recorded commit. Right
+//! after a push GitHub may still show the commit before, with its checks;
+//! the step waits. When the head stays another commit (somebody pushed to
+//! the branch) a person decides.
+//!
+//! # Whose PR it is
+//!
+//! `gh` is told which repository to talk to (from the push URL of
+//! `target.remote`), PRs from forks are never adopted, and before a PR is
+//! followed, landed or closed it has to be the recorded one
+//! ([`pr_of`](super::flow::pr_of)). If a PR was merged at another commit
+//! than the one sent, its branches land but local source branches are
+//! never deleted for it.
+//!
+//! A PR somebody **else opened** for the same head and base (by hand, for a
+//! branch that is also in the queue) is followed, and its merge lands the
+//! branch. It is never merged, closed or labelled from here, and nothing
+//! is pushed to its branch: `status` and every step say whose it is. PRs
+//! this tool opens carry a random mark that is stored before `gh pr
+//! create` runs, so one whose number got lost is still known as its own.
 //!
 //! # Batches in flight at the same time
 //!
-//! A new batch may be assembled and sent while an earlier one waits for
-//! GitHub. Holding it back would bind the tool's throughput to GitHub's
-//! run time, and it buys no safety: each batch is verified locally on the
-//! target as it was when the batch was assembled, GitHub checks each PR
-//! against the target of that moment, and nothing can enter the target
-//! except through GitHub's merge. What overlap can produce is a second PR
-//! that conflicts with the first once that has merged. GitHub then
-//! refuses the merge, the rule above fails the batch with that cause, and
-//! `retry` assembles its branches on the new target, where the conflict
-//! shows locally and is attributed to the branch.
+//! GitHub checks a PR against the target of the moment the checks start
+//! and does not start them again when the target moves. Two batches that
+//! are green side by side can be red together without any textual
+//! conflict, and merging both lands a combination nobody has tested.
+//!
+//! With `handoff.auto_merge` on this is ruled out from here, twice:
+//!
+//! - **One batch at a time.** While the PR of a batch is open and not
+//!   decided (merged, closed or failed), no other batch is sent
+//!   ([`undecided_batch`]). `git land go` and `retry` leave the branches in
+//!   the pool and say why. A batch an automatic trigger assembled all the
+//!   same stays `ready`, unsent, with the reason in `status` and in a
+//!   warning; when its turn comes and the target has moved it is given
+//!   back to the pool and assembled again on the new target.
+//! - **Only on the tested target.** Before the merge the target's tip on
+//!   the remote is compared with the commit the batch was built on. If it
+//!   moved (a person merged something), the batch is built again on the
+//!   new target at the end of the step, the way `git land retry` does it,
+//!   and sent; [`StepReport::rebuilt`] and the old batch's note say so.
+//!   After [`MAX_REBUILDS`] times in a row for the same branch a person
+//!   decides. The target can still move in the instant between the look
+//!   and the merge; only a GitHub rule ("require branches to be up to
+//!   date") closes that gap.
+//!
+//! A **regular PR** has no tested base to compare with: its merge with the
+//! target was never verified locally. It merges when its own checks are
+//! green, whatever has landed since they ran, but not while a batch is
+//! undecided on GitHub: it would move the target away from under the
+//! batch. In a step the batches are followed first, and once a batch is
+//! decided the regular PRs that waited for it go before the next one is
+//! sent.
+//!
+//! With `auto_merge` off batches overlap freely and the person who merges
+//! decides. The second of two overlapping PRs was not tested with the
+//! first; `git land retry <batch>` builds it on the new target.
 //!
 //! # Names on the remote
 //!
@@ -209,6 +273,7 @@ use serde::Serialize;
 
 use crate::batch::{self, Batch, BatchState, Details, Fired, Member, MemberOutcome, TriggerKind};
 use crate::context::Context;
+use crate::engine::reason::SKIPPED_BY_CONDITION;
 use crate::engine::{JobResult, JobStatus, Verdict};
 use crate::error::{one_line, Error, Result};
 use crate::git::Git;
@@ -220,14 +285,18 @@ use super::body::{
     self, BatchBranch, BatchPr, CommitLine, DropReason, DroppedBranch, JobLine, PrText, RegularPr,
     RegularReason, Trigger, UnverifiedJob,
 };
-use super::flow::{follow_with, submit, Progress};
+use super::flow::{
+    head_text, is_foreign, look, merge_green, merged_at_other_head, other_owner, pr_of,
+    record_merge, record_owner, submit_noting, Progress,
+};
 use super::github::{
-    check_stands_for, CheckRun, CheckStatus, Checks, GhError, GitHub, PrFilter, PrState, Rollup,
+    CheckRun, CheckStatus, Checks, ExpectedCheck, GhError, GitHub, PrFilter, PrState, Rollup,
 };
 use super::hook::{self, HookState};
 use super::records::{
     checks_for, find_handoff, get_handoff, handoffs_for_batch, handoffs_with_status, is_full_sha,
-    record_handoff, set_pr, set_status, Handoff, HandoffKind, HandoffStatus, NewHandoff,
+    record_checks, record_handoff, set_pr, set_status, Handoff, HandoffKind, HandoffStatus,
+    NewHandoff,
 };
 
 /// How often an unknown entry whose reason is the machine is queued again
@@ -243,12 +312,18 @@ pub const INFRA_RECHECK_AFTER_SECONDS: i64 = 5 * 60;
 /// local run is reported every step; it is still not merged from here.
 pub const EXPECT_LOCAL_JOBS_SECONDS: i64 = 15 * 60;
 
-/// How long `retry` and `split` wait for a running step.
-/// How many steps in a row `gh pr merge` may fail on a green PR before the
-/// handoff counts as unmergeable. A refusal that says so itself ("not
-/// mergeable") counts at once.
+/// How many steps in a row GitHub may refuse to merge a green PR before
+/// the handoff counts as unmergeable. A refusal that says so itself ("not
+/// mergeable") counts at once; no answer (no network, a rate limit, a
+/// server error) does not count.
 pub const MERGE_ATTEMPTS: u32 = 3;
 
+/// How often in a row a batch that is green on GitHub is built again on
+/// its own because the target moved meanwhile. After that a person
+/// decides: something else merges faster than a batch gets through.
+pub const MAX_REBUILDS: u32 = 3;
+
+/// How long `retry` and `split` wait for a running step.
 const COMMAND_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 // ---- the report ------------------------------------------------------------------
@@ -337,6 +412,9 @@ pub struct StepReport {
     pub drift: Vec<Drift>,
     /// URLs of PRs closed because their batch was retried or split.
     pub closed_prs: Vec<String>,
+    /// Batches that were built again because the target had moved, one
+    /// line each.
+    pub rebuilt: Vec<String>,
     /// Local source branches deleted (`handoff.delete_landed_branches`).
     pub deleted_branches: Vec<String>,
     /// Everything that went wrong or needs a person, one line each.
@@ -347,6 +425,27 @@ impl StepReport {
     /// True when the step did nothing and has nothing to say.
     pub fn is_empty(&self) -> bool {
         *self == StepReport::default()
+    }
+
+    /// Add what a later step did to this report.
+    pub fn absorb(&mut self, later: StepReport) {
+        self.busy = later.busy;
+        self.blocked = later.blocked;
+        self.submitted.extend(later.submitted);
+        self.followed.extend(later.followed);
+        self.landed.extend(later.landed);
+        self.failed.extend(later.failed);
+        self.held.extend(later.held);
+        self.rechecks.extend(later.rechecks);
+        self.drift.extend(later.drift);
+        self.closed_prs.extend(later.closed_prs);
+        self.rebuilt.extend(later.rebuilt);
+        self.deleted_branches.extend(later.deleted_branches);
+        for warning in later.warnings {
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
     }
 
     /// The report as lines for a log, one event each.
@@ -421,6 +520,7 @@ impl StepReport {
         for url in &self.closed_prs {
             lines.push(format!("closed {url}"));
         }
+        lines.extend(self.rebuilt.iter().cloned());
         for branch in &self.deleted_branches {
             lines.push(format!("deleted the landed branch {branch}"));
         }
@@ -1001,14 +1101,97 @@ fn unjudged_jobs(item: &Batch) -> Vec<(String, String)> {
     })
 }
 
-/// The checks GitHub must have reported before a PR counts as green: one
-/// per job of the local run that was judged or could not be (not the ones
-/// their own condition skipped).
-fn expected_checks(jobs: &[JobResult]) -> Vec<String> {
+/// The jobs GitHub must have judged before a PR counts as green: each job
+/// of the local run that was judged or could not be (not the ones their
+/// own condition skipped). With `act.if_skipped = "unknown"` a job skipped
+/// by its condition is in the list, and may be skipped on GitHub too.
+fn expected_checks(jobs: &[JobResult]) -> Vec<ExpectedCheck> {
     jobs.iter()
         .filter(|job| !job.is_run_level() && job.status() != JobStatus::Skipped)
-        .map(|job| github_job_name(&job.name).to_string())
+        .map(|job| ExpectedCheck {
+            may_skip: job.reason_code() == Some(SKIPPED_BY_CONDITION),
+            ..ExpectedCheck::new(&job.name)
+        })
         .collect()
+}
+
+/// A batch whose PR GitHub or a person still has to decide about. With
+/// `handoff.auto_merge` no other batch is sent meanwhile: it would be
+/// built on a target that is about to move, and merging both would land a
+/// combination nobody has tested.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Undecided {
+    pub batch_id: i64,
+    /// `None` while the batch is still being sent.
+    pub pr_url: Option<String>,
+    /// Why its PR waits for a person, when it does.
+    pub waits_for: Option<String>,
+}
+
+impl Undecided {
+    /// One line: what is waited for and the way out. Stays the same while
+    /// nothing changes, so the runner logs it once.
+    pub fn reason(&self) -> String {
+        let id = self.batch_id;
+        format!(
+            "waiting for batch {id}{}: with handoff.auto_merge one batch is on GitHub at a time, \
+             and it is not decided yet{}. It is decided when its PR is merged or closed or its \
+             checks fail; `git land retry {id}` or `git land split {id}` gives it up",
+            self.pr_url
+                .as_deref()
+                .map(|url| format!(" ({url})"))
+                .unwrap_or_default(),
+            self.waits_for
+                .as_deref()
+                .map(|why| format!(" ({why})"))
+                .unwrap_or_default(),
+        )
+    }
+}
+
+/// The batch another batch has to wait for, `None` when the way is free
+/// or `handoff.auto_merge` is off. `before` is the batch that wants to be
+/// sent (`None`: one that does not exist yet). Reads only.
+pub fn undecided_batch(
+    ctx: &Context,
+    conn: &Connection,
+    before: Option<i64>,
+) -> Result<Option<Undecided>> {
+    if !ctx.config.handoff.auto_merge {
+        return Ok(None);
+    }
+    for handoff in handoffs_with_status(
+        conn,
+        &[
+            HandoffStatus::Recorded,
+            HandoffStatus::Pushed,
+            HandoffStatus::PrOpen,
+        ],
+    )? {
+        if handoff.kind != HandoffKind::Batch {
+            continue;
+        }
+        let Some(item) = batch_of(conn, &handoff)? else {
+            continue;
+        };
+        if before == Some(item.id) || batch_is_over(Some(&item)) {
+            continue;
+        }
+        // Of two that have no PR yet the older goes first; otherwise they
+        // could wait for each other.
+        if handoff.status != HandoffStatus::PrOpen && before.is_some_and(|id| id < item.id) {
+            continue;
+        }
+        return Ok(Some(Undecided {
+            batch_id: item.id,
+            waits_for: match other_owner(conn, &handoff)? {
+                Some(owner) => Some(waits_for_owner(&owner)),
+                None => meta_get(conn, &person_key(handoff.id))?.filter(|why| !why.is_empty()),
+            },
+            pr_url: handoff.pr_url,
+        }));
+    }
+    Ok(None)
 }
 
 /// What a [`step`] would find to do right now. Reads only.
@@ -1047,7 +1230,227 @@ pub fn step_with(ctx: &Context, github: &GitHub) -> Result<StepReport> {
             ..StepReport::default()
         });
     };
-    Stepper::new(ctx, github)?.run()
+    let report = Stepper::new(ctx, github)?.run()?;
+    rebuild(ctx, github, None, &crate::engine::check_commit, report)
+}
+
+/// Asked before each open PR: look at it in this step?
+pub type FollowNow<'a> = &'a dyn Fn(&Handoff) -> bool;
+
+/// [`step`] for a caller that steps often (the background runner): open
+/// PRs for which `follow_now` says no are left for a later step, which
+/// saves their API requests. Everything else is done as always. `checker`
+/// judges a batch that is built again (see [`MAX_REBUILDS`]).
+pub fn step_paced(
+    ctx: &Context,
+    follow_now: FollowNow<'_>,
+    checker: batch::Checker<'_>,
+) -> Result<StepReport> {
+    if !ctx.state().db_path().is_file() {
+        return Ok(StepReport::default());
+    }
+    let Some(_lock) = handoff_lock(ctx, Duration::ZERO)? else {
+        return Ok(StepReport {
+            busy: true,
+            ..StepReport::default()
+        });
+    };
+    let github = GitHub::new(ctx);
+    let mut stepper = Stepper::new(ctx, &github)?;
+    stepper.follow_now = Some(follow_now);
+    let report = stepper.run()?;
+    rebuild(ctx, &github, Some(follow_now), checker, report)
+}
+
+/// The end of a step, with the handoff lock held: when a batch turned out
+/// green on a target that has moved, build its branches again on the new
+/// one, as `git land retry` does, and send the result. The old batch is
+/// noted down before anything changes; what a crash or another assembly
+/// interrupts is continued by a later step.
+fn rebuild(
+    ctx: &Context,
+    github: &GitHub,
+    follow_now: Option<FollowNow<'_>>,
+    checker: batch::Checker<'_>,
+    mut report: StepReport,
+) -> Result<StepReport> {
+    if report.busy || report.blocked.is_some() {
+        return Ok(report);
+    }
+    let queue = Queue::open(ctx)?;
+    let conn = queue.conn();
+    let Some(old) = meta_get(conn, REBUILD_KEY)?
+        .and_then(|id| id.parse::<i64>().ok())
+        .map(|id| batch::get(conn, id))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(report);
+    };
+    let members = batch::included(conn, old.id)?;
+    let target = old.target_branch.as_str();
+    match old.state {
+        BatchState::HandedOff if ctx.config.handoff.auto_merge => {
+            let mut stepper = Stepper::new(ctx, github)?;
+            // The look that found it green may be a while ago.
+            match stepper.merged_meanwhile(&old) {
+                Ok(false) => {}
+                Ok(true) => {
+                    meta_set(conn, REBUILD_KEY, "")?;
+                    report.absorb(stepper.report);
+                    return Ok(report);
+                }
+                Err(err) => {
+                    // The next look finds it green again, or decided.
+                    meta_set(conn, REBUILD_KEY, "")?;
+                    report.warnings.push(one_line(&format!(
+                        "batch {} is not built again yet: {err}",
+                        old.id
+                    )));
+                    return Ok(report);
+                }
+            }
+            let times = stepper.rebuilds(old.id)? + 1;
+            for member in &members {
+                meta_set(conn, &rebuilds_key(&member.branch), &times.to_string())?;
+            }
+            let why = format!(
+                "it was green on GitHub, but {target} had moved, so its branches are built again on the new {target} (time {times} of at most {MAX_REBUILDS} in a row)"
+            );
+            give_up(ctx, &queue, &old, &members, &why)?;
+            report.rebuilt.push(format!("batch {}: {why}", old.id));
+            if let Some(warning) = batch::delete_integration_branch(ctx, &old) {
+                report.warnings.push(warning);
+            }
+        }
+        // Given up here before; only the assembly is missing.
+        BatchState::Discarded => {}
+        // Decided some other way since.
+        _ => {
+            meta_set(conn, REBUILD_KEY, "")?;
+            return Ok(report);
+        }
+    }
+    let (line, new_batch) = match assemble_again(ctx, conn, &old, &members, checker) {
+        Ok(Some(done)) => done,
+        // Another assembly is running: the next step tries again.
+        Ok(None) => return Ok(report),
+        Err(err) => {
+            report.warnings.push(one_line(&format!(
+                "building the branches of batch {} again failed, the next step tries once more: {err}",
+                old.id
+            )));
+            return Ok(report);
+        }
+    };
+    meta_set(conn, REBUILD_KEY, "")?;
+    report.rebuilt.push(format!("batch {}: {line}", old.id));
+    if new_batch.is_some() {
+        let mut stepper = Stepper::new(ctx, github)?;
+        stepper.follow_now = follow_now;
+        report.absorb(stepper.run()?);
+    }
+    Ok(report)
+}
+
+/// Give up a batch so that its branches can be assembled again: it becomes
+/// `discarded` with `note`, and its members go back to the pool. Returns
+/// the members that did.
+fn give_up(
+    ctx: &Context,
+    queue: &Queue,
+    old: &Batch,
+    members: &[Member],
+    note: &str,
+) -> Result<Vec<String>> {
+    let conn = queue.conn();
+    let _state = ctx.lock()?;
+    pull_back(ctx, queue, old, "retry")?;
+    let released = queue.atomic(|| {
+        batch::set_state(
+            conn,
+            old.id,
+            BatchState::Discarded,
+            Some(note),
+            ctx.clock.now(),
+        )?;
+        let mut released = Vec::new();
+        for member in members {
+            let ours = queue.get(&member.branch)?.is_some_and(|entry| {
+                entry.commit == member.commit && is_batch_hold(&entry, old.id)
+            });
+            if ours
+                && queue
+                    .set_hold(&member.branch, &member.commit, false, None)?
+                    .applied()
+            {
+                released.push(member.branch.clone());
+            }
+        }
+        Ok(released)
+    })?;
+    queue.requeue_stale(&ctx.shared_git())?;
+    Ok(released)
+}
+
+/// Assemble the pool after `old` was given up. Returns how that ended, one
+/// line, and the batch that replaces it, if there is one; `None` while
+/// another process is assembling.
+fn assemble_again(
+    ctx: &Context,
+    conn: &Connection,
+    old: &Batch,
+    members: &[Member],
+    checker: batch::Checker<'_>,
+) -> Result<Option<(String, Option<Batch>)>> {
+    // Another batch may still be undecided on GitHub (`auto_merge`): then
+    // the branches wait in the pool, where every other one waits.
+    let (mut line, mut new_batch) = match undecided_batch(ctx, conn, None)? {
+        Some(other) => (format!("none now: {}", other.reason()), None),
+        None => {
+            let request = batch::Request {
+                trigger: Fired::manual(0),
+                dry_run: false,
+            };
+            let assembly = batch::assemble_with(ctx, &request, checker)?;
+            if assembly.status == batch::Status::Busy {
+                return Ok(None);
+            }
+            (
+                batch::summary_line(&assembly),
+                assembly.batch.clone().filter(|_| assembly.is_ready()),
+            )
+        }
+    };
+    if new_batch.is_none() {
+        // A trigger may have assembled the released branches already.
+        let branches: HashSet<&str> = members
+            .iter()
+            .map(|member| member.branch.as_str())
+            .collect();
+        for item in batch::list(conn, None)? {
+            let alive = item.id > old.id
+                && !item.dry_run
+                && matches!(item.state, BatchState::Ready | BatchState::HandedOff);
+            if alive
+                && batch::included(conn, item.id)?
+                    .iter()
+                    .any(|member| branches.contains(member.branch.as_str()))
+            {
+                line = format!(
+                    "batch {} was assembled by a trigger while the branches were checked: {}",
+                    item.id, item.branch
+                );
+                new_batch = Some(item);
+                break;
+            }
+        }
+    }
+    if let Some(new) = &new_batch {
+        meta_set(conn, &retry_of_key(new.id), &old.id.to_string())?;
+        meta_set(conn, &successor_key(old.id), &new.id.to_string())?;
+    }
+    Ok(Some((line, new_batch)))
 }
 
 /// Why the handoff cannot work in this repository at all: the pre-push
@@ -1087,6 +1490,8 @@ struct Stepper<'a> {
     queue: Queue,
     /// git in the shared git directory, independent of any checkout.
     git: Git,
+    /// See [`step_paced`]; `None` looks at every PR.
+    follow_now: Option<FollowNow<'a>>,
     report: StepReport,
 }
 
@@ -1097,6 +1502,7 @@ impl<'a> Stepper<'a> {
             github,
             queue: Queue::open(ctx)?,
             git: ctx.git_in(&ctx.repo.common_dir),
+            follow_now: None,
             report: StepReport::default(),
         })
     }
@@ -1340,6 +1746,7 @@ impl<'a> Stepper<'a> {
                         .set_landed(&member.branch, &member.commit)?
                         .applied()
                     {
+                        meta_set(self.conn(), &rebuilds_key(&member.branch), "")?;
                         landed.push((member.branch.clone(), member.commit.clone()));
                     }
                 }
@@ -1349,11 +1756,37 @@ impl<'a> Stepper<'a> {
         if let Some(warning) = batch::delete_integration_branch(self.ctx, item) {
             self.warn(warning);
         }
+        let as_sent = self.landed_as_sent(handoff);
         for (branch, commit) in landed {
-            self.delete_landed_branch(&branch, &commit);
+            if as_sent {
+                self.delete_landed_branch(&branch, &commit);
+            }
             self.report.landed.push(branch);
         }
         Ok(())
+    }
+
+    /// True when the merged PR was at the commit that was handed off. If
+    /// somebody pushed to it before the merge, the local source branches
+    /// may be the only place that still has the commits as they were, and
+    /// they are kept.
+    fn landed_as_sent(&mut self, handoff: Option<&Handoff>) -> bool {
+        let Some(handoff) = handoff else {
+            return false;
+        };
+        match merged_at_other_head(self.conn(), handoff.id) {
+            Ok(None) => true,
+            Ok(Some(head)) => {
+                self.warn(format!(
+                    "{} was merged at {}, not at the commit git land sent ({}): check that everything is in it. Local source branches are kept",
+                    handoff.pr_url.as_deref().unwrap_or(handoff.head_branch()),
+                    short(&head),
+                    short(&handoff.sha)
+                ));
+                false
+            }
+            Err(_) => false,
+        }
     }
 
     /// Let the learning side compare the batch's final local run with
@@ -1513,7 +1946,7 @@ impl<'a> Stepper<'a> {
     /// A `regular` entry whose PR was merged lands.
     fn sync_regular(&mut self, entry: &Entry) -> Result<()> {
         let handoff = find_handoff(self.conn(), self.remote(), &entry.branch, &entry.commit)?;
-        match handoff.map(|handoff| handoff.status) {
+        match handoff.as_ref().map(|handoff| handoff.status) {
             Some(HandoffStatus::Merged) => {
                 let applied = {
                     let _lock = self.ctx.lock()?;
@@ -1522,7 +1955,9 @@ impl<'a> Stepper<'a> {
                         .applied()
                 };
                 if applied {
-                    self.delete_landed_branch(&entry.branch, &entry.commit);
+                    if self.landed_as_sent(handoff.as_ref()) {
+                        self.delete_landed_branch(&entry.branch, &entry.commit);
+                    }
                     self.report.landed.push(entry.branch.clone());
                 }
             }
@@ -1640,6 +2075,13 @@ impl<'a> Stepper<'a> {
         Ok(())
     }
 
+    /// Has the integration branch of this batch reached the remote?
+    fn was_pushed(&self, item: &Batch) -> Result<bool> {
+        Ok(self.batch_handoff(item)?.is_some_and(|handoff| {
+            handoff.status != HandoffStatus::Recorded && handoff.status != HandoffStatus::Abandoned
+        }))
+    }
+
     /// Is the name of the integration branch free on the remote? Batch
     /// ids are counted per clone, so another clone (or this one before
     /// its state was deleted) may have pushed a branch of the same name;
@@ -1647,10 +2089,7 @@ impl<'a> Stepper<'a> {
     /// back instead, and every branch under the prefix is fetched so the
     /// next assembly sees the taken names and picks a free one.
     fn name_refusal(&self, item: &Batch) -> Result<Option<Refusal>> {
-        let pushed = self.batch_handoff(item)?.is_some_and(|handoff| {
-            handoff.status != HandoffStatus::Recorded && handoff.status != HandoffStatus::Abandoned
-        });
-        if pushed {
+        if self.was_pushed(item)? {
             return Ok(None);
         }
         let Some(there) = self.github.remote_branch_sha(&item.branch)? else {
@@ -1665,7 +2104,7 @@ impl<'a> Stepper<'a> {
             self.remote()
         );
         // Best effort: without it the next batch may collide once more.
-        let _ = self.git.run_unchecked([
+        let _ = self.git.run_network_unchecked([
             "fetch",
             "--quiet",
             "--no-tags",
@@ -1700,6 +2139,19 @@ impl<'a> Stepper<'a> {
         if tip == base {
             return Ok(None);
         }
+        // It could never be merged from here (see `merge_or_why_not`), so
+        // it is built again now instead of after a paid run. The assembly
+        // fetches the target. A batch that was pushed keeps its way: the
+        // target may have moved because its own PR was merged.
+        if self.ctx.config.handoff.auto_merge && !self.was_pushed(item)? {
+            let mut refusal = Refusal::new(format!(
+                "{}/{target} has moved since batch {} was built, and handoff.auto_merge merges only what was tested on the current target",
+                self.remote(),
+                item.id
+            ));
+            refusal.give_back = true;
+            return Ok(Some(refusal));
+        }
         // The target moved since the batch was assembled. Make sure its
         // new tip is known here, then look at how it moved.
         if self.git.rev_parse(&format!("{tip}^{{commit}}")).is_err() {
@@ -1707,7 +2159,7 @@ impl<'a> Stepper<'a> {
                 "+refs/heads/{target}:refs/remotes/{}/{target}",
                 self.remote()
             );
-            self.git.run([
+            self.git.run_network([
                 "fetch",
                 "--quiet",
                 "--no-tags",
@@ -1742,6 +2194,20 @@ impl<'a> Stepper<'a> {
     }
 
     fn submit_batch(&mut self, seen: &Batch) -> Result<()> {
+        // One batch at a time with `auto_merge`. Not for a batch that is
+        // on GitHub already: it is only brought in line.
+        if !self.was_pushed(seen)? {
+            if let Some(other) = undecided_batch(self.ctx, self.conn(), Some(seen.id))? {
+                let text = format!(
+                    "batch {} is ready and not sent: {}",
+                    seen.id,
+                    other.reason()
+                );
+                self.set_error(&seen.branch, Some(&text));
+                self.warn(text);
+                return Ok(());
+            }
+        }
         // Network first, outside the state lock.
         let target_refusal = match self.name_refusal(seen)? {
             Some(refusal) => Some(refusal),
@@ -1855,7 +2321,12 @@ impl<'a> Stepper<'a> {
 
     /// Record, push and open the PR of something that was cleared. The
     /// only place this module sends anything.
-    fn send(&self, cleared: &Cleared, text: &PrText, labels: &[String]) -> Result<(Handoff, bool)> {
+    fn send(
+        &mut self,
+        cleared: &Cleared,
+        text: &PrText,
+        labels: &[String],
+    ) -> Result<(Handoff, bool)> {
         let new = cleared.handoff();
         // A PR this handoff already has is never asked for again.
         if let Some(row) = find_handoff(self.conn(), &new.remote, &new.ref_name, &new.sha)? {
@@ -1872,31 +2343,53 @@ impl<'a> Stepper<'a> {
             .ref_name
             .strip_prefix("refs/heads/")
             .unwrap_or(&new.ref_name);
-        let over = self
-            .github
-            .find_prs(head, PrFilter::All)?
-            .into_iter()
-            .find(|pr| {
-                pr.state != PrState::Open
-                    && pr.base == new.target_branch
-                    && pr.head_sha.as_deref() == Some(new.sha.as_str())
-            });
+        let known = self.github.find_prs(head, PrFilter::All)?;
+        let over = known.iter().find(|pr| {
+            pr.state != PrState::Open
+                && pr.base == new.target_branch
+                && pr.head_sha.as_deref() == Some(new.sha.as_str())
+        });
         if let Some(pr) = over {
             let row = record_handoff(self.conn(), new, self.now())?;
+            record_owner(self.conn(), &row, pr, false)?;
             set_pr(self.conn(), row.id, pr.number, &pr.url, self.now())?;
             return Ok((get_handoff(self.conn(), row.id)?, false));
+        }
+        // A push would change the PR somebody else opened for the branch.
+        // The commit may be there already: then nothing is pushed, and the
+        // PR is followed.
+        let row = record_handoff(self.conn(), new, self.now())?;
+        for pr in known.iter().filter(|pr| pr.state == PrState::Open) {
+            if is_foreign(self.conn(), &row, pr)?
+                && self.github.remote_branch_sha(head)?.as_deref() != Some(new.sha.as_str())
+            {
+                return Err(Error::other(format!(
+                    "{} for `{head}` was opened by {}, not by git land, and a push would change it, so nothing was pushed. Push `{head}` yourself (`git push {} {head}`; the gate lets this commit through), or close that pull request",
+                    pr.url,
+                    pr.author
+                        .as_deref()
+                        .map_or_else(|| "somebody else".to_string(), |login| format!("@{login}")),
+                    new.remote
+                )));
+            }
         }
         if new.kind == HandoffKind::Regular {
             self.replace_rewritten(new, head)?;
         }
-        let sent = submit(
+        let mut warnings = Vec::new();
+        let sent = submit_noting(
             self.ctx,
             self.conn(),
             self.github,
             cleared.handoff(),
             text,
             labels,
-        )?;
+            &mut warnings,
+        );
+        for warning in warnings {
+            self.warn(warning);
+        }
+        let sent = sent?;
         let fresh = sent.status == HandoffStatus::PrOpen;
         Ok((sent, fresh))
     }
@@ -2112,7 +2605,9 @@ impl<'a> Stepper<'a> {
                             .set_landed(&entry.branch, &entry.commit)?
                             .applied()
                     {
-                        self.delete_landed_branch(&entry.branch, &entry.commit);
+                        if self.landed_as_sent(Some(&earlier)) {
+                            self.delete_landed_branch(&entry.branch, &entry.commit);
+                        }
                         self.report.landed.push(entry.branch.clone());
                     }
                     return Ok(false);
@@ -2309,14 +2804,6 @@ impl<'a> Stepper<'a> {
 
     // ---- 6. follow ---------------------------------------------------------------
 
-    /// Check names GitHub must have reported before the PR counts as
-    /// green; see [`EXPECT_LOCAL_JOBS_SECONDS`].
-    /// The checks GitHub must have reported before a PR counts as green:
-    /// one per job of the local run, for as long as the PR is open.
-    fn expected_jobs(&self, jobs: &[JobResult]) -> Vec<String> {
-        expected_checks(jobs)
-    }
-
     /// A regular PR whose entry is no longer `regular` at the PR's commit
     /// (the branch moved, or was removed or added again) is never
     /// followed, so never merged. While the new commit may still take the
@@ -2343,16 +2830,26 @@ impl<'a> Stepper<'a> {
             ),
             None => format!("`{branch}` was taken out of the local queue"),
         };
-        let Some(number) = handoff.pr_number else {
+        if handoff.pr_number.is_none() {
             return Ok(());
-        };
-        let status = match self.github.pr(number)?.state {
+        }
+        let pr = pr_of(self.conn(), self.github, handoff)?;
+        let owner = other_owner(self.conn(), handoff)?;
+        let status = match pr.state {
+            PrState::Open if owner.is_some() => {
+                self.warn(format!(
+                    "{} is left open: {} opened it, not git land, and {why}",
+                    pr.url,
+                    owner.unwrap_or_default()
+                ));
+                HandoffStatus::Abandoned
+            }
             PrState::Open => {
                 let comment = format!(
                     "Closed by `git land`: this pull request is for {}, and {why}. It is not merged from here; a later commit arrives in a pull request of its own.",
                     short(&handoff.sha)
                 );
-                self.github.close_pr(number, Some(&comment), false)?;
+                self.github.close_pr(pr.number, Some(&comment), false)?;
                 if let Some(url) = &handoff.pr_url {
                     self.report.closed_prs.push(url.clone());
                 }
@@ -2374,15 +2871,17 @@ impl<'a> Stepper<'a> {
     /// merged from here, its checks decide nothing any more); only what a
     /// person did to the PR is taken in.
     fn watch_unmergeable(&mut self, handoff: &Handoff, batch_id: Option<i64>) -> Result<()> {
-        let Some(number) = handoff.pr_number else {
+        if handoff.pr_number.is_none() {
             return Ok(());
-        };
-        let status = match self.github.pr(number)?.state {
+        }
+        let pr = pr_of(self.conn(), self.github, handoff)?;
+        match pr.state {
             PrState::Open => return Ok(()),
-            PrState::Merged => HandoffStatus::Merged,
-            PrState::Closed => HandoffStatus::Closed,
-        };
-        set_status(self.conn(), handoff.id, status, self.now())?;
+            PrState::Merged => record_merge(self.ctx, self.conn(), handoff, &pr)?,
+            PrState::Closed => {
+                set_status(self.conn(), handoff.id, HandoffStatus::Closed, self.now())?
+            }
+        }
         let _ = meta_set(self.conn(), &unmergeable_key(handoff.id), "");
         self.apply(handoff, batch_id)
     }
@@ -2406,26 +2905,18 @@ impl<'a> Stepper<'a> {
         Ok(())
     }
 
-    /// `follow` failed. A failed merge is counted; a PR GitHub will not
-    /// merge becomes a failure with a reason instead of a warning that
-    /// repeats for ever.
-    fn follow_failed(
+    /// GitHub refused to merge the green PR of `handoff`. Refusals are
+    /// counted; a PR GitHub will not merge becomes a failure with a reason
+    /// instead of a warning that repeats for ever.
+    fn merge_refused(
         &mut self,
         handoff: &Handoff,
         batch_id: Option<i64>,
-        err: &Error,
+        err: &GhError,
     ) -> Result<()> {
         let text = one_line(&err.to_string());
-        let name = handoff
-            .pr_url
-            .as_deref()
-            .unwrap_or(handoff.head_branch())
-            .to_string();
+        let name = pr_name(handoff);
         self.set_error(handoff.head_branch(), Some(&text));
-        if !text.contains("pr merge") {
-            self.warn(format!("cannot read the state of {name}: {text}"));
-            return Ok(());
-        }
         let key = merge_failures_key(handoff.id);
         let failures = meta_get(self.conn(), &key)?
             .and_then(|value| value.parse::<u32>().ok())
@@ -2458,14 +2949,125 @@ impl<'a> Stepper<'a> {
         }
     }
 
+    /// Merge the green PR of `handoff`, or say why not.
+    fn merge_or_why_not(
+        &self,
+        handoff: &Handoff,
+        item: Option<&Batch>,
+        expected: &[ExpectedCheck],
+    ) -> Result<Merge> {
+        // Without a list of local jobs nothing says which checks GitHub
+        // owes; such a PR is never merged from here.
+        if expected.is_empty() {
+            return Ok(Merge::NotFromHere(
+                "the local run has no job list to compare GitHub's checks with".to_string(),
+            ));
+        }
+        match item {
+            // The checks say something about the batch on the target it was
+            // built on. On any other target the combination is untested.
+            // Between this look and the merge the target can still move;
+            // only GitHub could rule that out.
+            Some(item) => {
+                let target = handoff.target_branch.as_str();
+                let tip = self.github.remote_branch_sha(target)?;
+                if tip.is_none() || tip != item.base_commit {
+                    let done = self.rebuilds(item.id)?;
+                    if tip.is_some() && done < MAX_REBUILDS {
+                        return Ok(Merge::Rebuild);
+                    }
+                    return Ok(Merge::NotFromHere(format!(
+                        "{target} has moved since the batch was built, so the two were never tested together{}; `git land retry {}` builds it again on the new {target}, or merge it on GitHub",
+                        if tip.is_some() {
+                            format!(", and it moved again after each of {done} rebuilds in a row")
+                        } else {
+                            String::new()
+                        },
+                        item.id
+                    )));
+                }
+            }
+            None => {
+                // A regular PR whose local branch has moved on since: the
+                // agent is not done with it.
+                if self
+                    .tip(handoff.head_branch())
+                    .is_some_and(|tip| tip != handoff.sha)
+                {
+                    return Ok(Merge::NotFromHere(
+                        "the local branch has moved since; `git land add` it, or merge the PR by hand"
+                            .to_string(),
+                    ));
+                }
+                // It would move the target away from under the batch.
+                if let Some(other) = undecided_batch(self.ctx, self.conn(), None)? {
+                    return Ok(Merge::NotFromHere(format!(
+                        "{WAITS_FOR_BATCH}{}{}, which was built on the {} of now; it is merged after that",
+                        other.batch_id,
+                        other
+                            .pr_url
+                            .map(|url| format!(" ({url})"))
+                            .unwrap_or_default(),
+                        handoff.target_branch
+                    )));
+                }
+            }
+        }
+        let refused_key = no_merge_commits_key(handoff.id);
+        let refused = "this repository does not allow merge commits, the only way git land merges; merge it on GitHub (squash or rebase is fine)";
+        if meta_get(self.conn(), &refused_key)?.is_some() {
+            return Ok(Merge::NotFromHere(refused.to_string()));
+        }
+        Ok(
+            match merge_green(self.ctx, self.conn(), self.github, handoff)? {
+                Ok(progress) => Merge::Done(progress),
+                Err(err) if err.is_refusal() && refuses_merge_commits(&err.to_string()) => {
+                    // A setting of the repository: neither the batch nor
+                    // another try can change it.
+                    meta_set(self.conn(), &refused_key, "1")?;
+                    Merge::NotFromHere(refused.to_string())
+                }
+                Err(err) if err.is_refusal() => Merge::Refused(err),
+                Err(err) => Merge::NoAnswer(err),
+            },
+        )
+    }
+
+    /// The most often one of the branches of this batch was built again on
+    /// its own; see [`rebuilds_key`].
+    fn rebuilds(&self, batch_id: i64) -> Result<u32> {
+        let mut most = 0;
+        for member in batch::included(self.conn(), batch_id)? {
+            let count = meta_get(self.conn(), &rebuilds_key(&member.branch))?
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0);
+            most = most.max(count);
+        }
+        Ok(most)
+    }
+
     fn follow_open(&mut self) -> Result<()> {
-        let open =
+        let mut open =
             handoffs_with_status(self.conn(), &[HandoffStatus::PrOpen, HandoffStatus::Failed])?;
+        // Batches first: a regular PR merged before them would move the
+        // target away from under a batch that is green as well.
+        open.sort_by_key(|handoff| handoff.kind != HandoffKind::Batch);
+        let mut batch_decided = false;
         for handoff in open {
             if handoff.pr_number.is_none() {
                 continue;
             }
-            let (kind, batch_id, expected) = match handoff.kind {
+            // A regular PR that waited for a batch goes as soon as that is
+            // decided, whatever the pace: the next batch may be sent in the
+            // next step, and it would wait again.
+            let its_turn = batch_decided
+                && handoff.kind == HandoffKind::Regular
+                && meta_get(self.conn(), &person_key(handoff.id))?
+                    .is_some_and(|why| why.contains(WAITS_FOR_BATCH));
+            if !its_turn && self.follow_now.is_some_and(|now| !now(&handoff)) {
+                continue;
+            }
+            let (kind, batch_id, item, expected) = match handoff.kind {
                 HandoffKind::Batch => {
                     let item = batch_of(self.conn(), &handoff)?;
                     if batch_is_over(item.as_ref()) {
@@ -2477,7 +3079,12 @@ impl<'a> Stepper<'a> {
                         .and_then(|item| item.result.as_ref())
                         .map(|result| result.jobs.clone())
                         .unwrap_or_default();
-                    ("batch", item.map(|item| item.id), self.expected_jobs(&jobs))
+                    (
+                        "batch",
+                        item.as_ref().map(|item| item.id),
+                        item,
+                        expected_checks(&jobs),
+                    )
                 }
                 HandoffKind::Regular => {
                     let entry = self.queue.get(handoff.head_branch())?;
@@ -2497,7 +3104,8 @@ impl<'a> Stepper<'a> {
                     (
                         "regular",
                         handoff.batch_id.as_deref().and_then(|id| id.parse().ok()),
-                        self.expected_jobs(&jobs),
+                        None,
+                        expected_checks(&jobs),
                     )
                 }
             };
@@ -2512,43 +3120,63 @@ impl<'a> Stepper<'a> {
                 }
                 continue;
             }
-            // Without a list of local jobs nothing says which checks
-            // GitHub owes; such a PR is never merged from here.
-            // Neither is a regular PR whose local branch has moved on since:
-            // the agent is not done with it.
-            let moved = handoff.kind == HandoffKind::Regular
-                && self
-                    .tip(handoff.head_branch())
-                    .is_some_and(|tip| tip != handoff.sha);
-            let merge = self.ctx.config.handoff.auto_merge && !expected.is_empty() && !moved;
-            let progress = match follow_with(
-                self.ctx,
-                self.conn(),
-                self.github,
-                &handoff,
-                &expected,
-                merge,
-            ) {
+            let name = pr_name(&handoff);
+            let mut progress = match look(self.ctx, self.conn(), self.github, &handoff, &expected) {
                 Ok(progress) => progress,
                 Err(err) => {
-                    self.follow_failed(&handoff, batch_id, &err)?;
+                    self.no_answer(&handoff, &err.to_string());
                     continue;
                 }
             };
+            let owner = other_owner(self.conn(), &handoff)?;
+            let mut why_not = None;
+            if progress == Progress::Green && self.ctx.config.handoff.auto_merge && owner.is_none()
+            {
+                match self.merge_or_why_not(&handoff, item.as_ref(), &expected) {
+                    Ok(Merge::Done(done)) => progress = done,
+                    Ok(Merge::NotFromHere(why)) => {
+                        why_not = Some(format!("green, but not merged from here: {why}"));
+                    }
+                    Ok(Merge::Rebuild) => {
+                        // Done at the end of the step ([`rebuild`]).
+                        if let Some(id) = batch_id {
+                            meta_set(self.conn(), REBUILD_KEY, &id.to_string())?;
+                        }
+                    }
+                    Ok(Merge::Refused(err)) => {
+                        self.merge_refused(&handoff, batch_id, &err)?;
+                        batch_decided |= self.batch_is_decided(batch_id)?;
+                        continue;
+                    }
+                    Ok(Merge::NoAnswer(err)) => {
+                        let text = one_line(&err.to_string());
+                        self.set_error(handoff.head_branch(), Some(&text));
+                        self.warn(format!(
+                            "{name} is green and the merge got no answer from GitHub; it is tried again: {text}"
+                        ));
+                        continue;
+                    }
+                    Err(err) => {
+                        self.no_answer(&handoff, &err.to_string());
+                        continue;
+                    }
+                }
+            }
+            if let Some(owner) = &owner {
+                if !matches!(progress, Progress::Merged { .. } | Progress::Closed) {
+                    self.warn(format!("{name}: {}", waits_for_owner(owner)));
+                }
+            }
             self.set_error(handoff.head_branch(), None);
             let _ = meta_set(self.conn(), &merge_failures_key(handoff.id), "");
             let (outcome, failed_jobs) = match &progress {
-                Progress::Waiting => ("waiting", Vec::new()),
+                Progress::Waiting | Progress::OtherHead { .. } => ("waiting", Vec::new()),
                 Progress::Green => ("green", Vec::new()),
                 Progress::Red { failed } => ("red", failed.clone()),
                 Progress::NothingRan => ("nothing-ran", Vec::new()),
                 Progress::Merged { .. } => ("merged", Vec::new()),
                 Progress::Closed => ("closed", Vec::new()),
             };
-            let name = handoff
-                .pr_url
-                .clone()
-                .unwrap_or_else(|| handoff.head_branch().to_string());
             if progress == Progress::NothingRan {
                 self.warn(format!(
                     "GitHub ran no checks on {name}: every check was skipped, so it is not green. Look at the workflow triggers (`git land doctor`), then merge or close the PR by hand"
@@ -2563,8 +3191,8 @@ impl<'a> Stepper<'a> {
             // For a while that is "not registered yet" and `status` reads
             // it as the step does: still checking. After that it is said
             // loudly, here and in `status`.
-            let overdue =
-                !missing.is_empty() && self.now() - handoff.updated_at > EXPECT_LOCAL_JOBS_SECONDS;
+            let late = self.now() - handoff.updated_at > EXPECT_LOCAL_JOBS_SECONDS;
+            let overdue = !missing.is_empty() && late;
             let _ = meta_set(
                 self.conn(),
                 &missing_checks_key(handoff.id),
@@ -2580,15 +3208,24 @@ impl<'a> Stepper<'a> {
                     missing.join(", ")
                 ));
             }
-            if progress == Progress::Green && self.ctx.config.handoff.auto_merge && !merge {
-                self.warn(format!(
-                    "{name} is green but is not merged from here: {}",
-                    if moved {
-                        "the local branch has moved since; `git land add` it, or merge the PR by hand"
-                    } else {
-                        "the local run has no job list to compare GitHub's checks with"
-                    }
-                ));
+            // Right after a push GitHub may still show the commit before;
+            // later on it is somebody else's push.
+            if let Progress::OtherHead { head } = &progress {
+                if late {
+                    why_not = Some(format!(
+                        "at {} on GitHub, not at the commit git land sent ({}): its checks are not looked at and it is not merged from here; merge or close it on GitHub",
+                        head_text(head.as_deref()),
+                        short(&handoff.sha)
+                    ));
+                }
+            }
+            let _ = meta_set(
+                self.conn(),
+                &person_key(handoff.id),
+                why_not.as_deref().unwrap_or(""),
+            );
+            if let Some(why) = why_not {
+                self.warn(format!("{name} is {why}"));
             }
             self.report.followed.push(Followed {
                 kind,
@@ -2606,8 +3243,58 @@ impl<'a> Stepper<'a> {
                 }
             }
             self.apply(&handoff, batch_id)?;
+            if handoff.kind == HandoffKind::Batch {
+                batch_decided |= self.batch_is_decided(batch_id)?;
+            }
         }
         Ok(())
+    }
+
+    /// Is the batch off GitHub's hands (landed, failed, closed)?
+    fn batch_is_decided(&self, batch_id: Option<i64>) -> Result<bool> {
+        Ok(match batch_id {
+            Some(id) => {
+                batch::get(self.conn(), id)?.is_some_and(|item| item.state != BatchState::HandedOff)
+            }
+            None => false,
+        })
+    }
+
+    /// GitHub could not be asked about a PR; the next step asks again.
+    fn no_answer(&mut self, handoff: &Handoff, why: &str) {
+        let text = one_line(why);
+        self.set_error(handoff.head_branch(), Some(&text));
+        self.warn(format!(
+            "cannot read the state of {}: {text}",
+            pr_name(handoff)
+        ));
+    }
+
+    /// Was the PR of a batch merged since the last step? If so the batch
+    /// lands now. Asked before `retry` and `split` give it up.
+    fn merged_meanwhile(&mut self, item: &Batch) -> Result<bool> {
+        if !matches!(item.state, BatchState::HandedOff | BatchState::GithubFailed) {
+            return Ok(false);
+        }
+        let Some(handoff) = self
+            .batch_handoff(item)?
+            .filter(|handoff| handoff.pr_number.is_some())
+        else {
+            return Ok(false);
+        };
+        let pr = pr_of(self.conn(), self.github, &handoff)?;
+        if pr.state != PrState::Merged || pr.base != handoff.target_branch {
+            return Ok(false);
+        }
+        if pr.head_sha.as_deref() == Some(handoff.sha.as_str()) {
+            if let Ok(checks) = self.github.checks(pr.number) {
+                record_checks(self.conn(), handoff.id, &checks.runs, self.now())?;
+            }
+        }
+        record_merge(self.ctx, self.conn(), &handoff, &pr)?;
+        self.learn(item.id);
+        self.sync_batch(item.id)?;
+        Ok(true)
     }
 
     // ---- 7. PRs of batches that were given up ------------------------------------
@@ -2663,7 +3350,7 @@ impl<'a> Stepper<'a> {
                         .batch_handoff(&next)?
                         .and_then(|handoff| handoff.pr_url);
                     format!(
-                        "Superseded by batch {}{}: `git land retry` assembled the branches of batch {id} again.",
+                        "Superseded by batch {}{}: the branches of batch {id} were assembled again.",
                         next.id,
                         url.map(|url| format!(" ({url})")).unwrap_or_default()
                     )
@@ -2677,13 +3364,20 @@ impl<'a> Stepper<'a> {
             }
         };
         let mut status = HandoffStatus::Abandoned;
-        if let Some(number) = handoff.pr_number {
-            match self.github.pr(number)?.state {
+        if handoff.pr_number.is_some() {
+            let pr = pr_of(self.conn(), self.github, handoff)?;
+            let owner = other_owner(self.conn(), handoff)?;
+            match pr.state {
+                PrState::Open if owner.is_some() => self.warn(format!(
+                    "{} is left open although batch {id} was given up: {} opened it, not git land",
+                    pr.url,
+                    owner.unwrap_or_default()
+                )),
                 PrState::Open => {
                     // The branch stays on the remote: the gate blocks
                     // deletes from here, and gh's `--delete-branch` would
                     // also touch the local checkout.
-                    self.github.close_pr(number, Some(&comment), false)?;
+                    self.github.close_pr(pr.number, Some(&comment), false)?;
                     if let Some(url) = &handoff.pr_url {
                         self.report.closed_prs.push(url.clone());
                     }
@@ -2753,35 +3447,112 @@ fn merge_failures_key(handoff_id: i64) -> String {
     format!("handoff.merge_failures.{handoff_id}")
 }
 
+/// What became of a green PR that `auto_merge` would merge.
+enum Merge {
+    Done(Progress),
+    /// Left to a person, or to a later step: one line that stays the same
+    /// while the cause lasts.
+    NotFromHere(String),
+    /// The target moved under the batch: it is built again on its own.
+    Rebuild,
+    /// GitHub said no.
+    Refused(GhError),
+    /// Nobody knows: no network, a time limit, a rate limit, a server
+    /// error. Not counted against the PR.
+    NoAnswer(GhError),
+}
+
+/// The start of the reason why a regular PR is held back.
+const WAITS_FOR_BATCH: &str = "it waits for batch ";
+
+/// The PR of a handoff, for messages.
+fn pr_name(handoff: &Handoff) -> String {
+    handoff
+        .pr_url
+        .clone()
+        .unwrap_or_else(|| handoff.head_branch().to_string())
+}
+
+/// Why the PR of a handoff waits for a person although this tool could
+/// merge it, one line; empty when it does not.
+fn person_key(handoff_id: i64) -> String {
+    format!("handoff.waits_for_person.{handoff_id}")
+}
+
+/// What is said about a PR this tool only follows.
+fn waits_for_owner(owner: &str) -> String {
+    format!("opened by {owner}, not by git land, which never merges, closes or changes it: it waits for them")
+}
+
+/// How often this branch was in a batch that was built again on its own
+/// because the target had moved, since it last landed or a person decided.
+fn rebuilds_key(branch: &str) -> String {
+    format!("handoff.rebuilds.{branch}")
+}
+
+/// The batch that is to be built again; kept until its branches were
+/// assembled, so a crash in between forgets nothing.
+const REBUILD_KEY: &str = "handoff.rebuild";
+
+fn no_merge_commits_key(handoff_id: i64) -> String {
+    format!("handoff.no_merge_commits.{handoff_id}")
+}
+
+/// GitHub's refusals of a merge commit as such: a squash-only repository,
+/// or a branch that requires a linear history.
+fn refuses_merge_commits(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "merge commits are not allowed",
+        "must not contain merge commits",
+        "linear history",
+    ]
+    .iter()
+    .any(|sign| error.contains(sign))
+}
+
 fn missing_checks_key(handoff_id: i64) -> String {
     format!("handoff.missing_checks.{handoff_id}")
 }
 
-/// The expected jobs GitHub has no check for although every check it did
+/// GitHub's answers for a handoff as they were stored last.
+fn stored_checks(conn: &Connection, handoff: &Handoff) -> Result<Checks> {
+    Ok(Checks {
+        runs: checks_for(conn, handoff.id)?
+            .into_iter()
+            .map(|check| CheckRun {
+                name: check.job_name,
+                workflow: check.workflow,
+                event: check.event,
+                status: check.result,
+                state: check.state,
+                link: check.link,
+                started_at: check.started_at,
+                completed_at: check.completed_at,
+            })
+            .collect(),
+    })
+}
+
+/// The expected jobs GitHub has not judged although every check it did
 /// report is final and none failed. Empty while anything is still running
 /// (the missing ones may simply not be registered yet).
 fn missing_checks(
     conn: &Connection,
     handoff: &Handoff,
-    expected: &[String],
+    expected: &[ExpectedCheck],
 ) -> Result<Vec<String>> {
-    let checks = checks_for(conn, handoff.id)?;
-    let settled = !checks.is_empty()
+    let checks = stored_checks(conn, handoff)?;
+    let settled = !checks.runs.is_empty()
         && checks
+            .runs
             .iter()
-            .all(|check| matches!(check.result, CheckStatus::Success | CheckStatus::Skipped));
-    if !settled {
-        return Ok(Vec::new());
-    }
-    Ok(expected
-        .iter()
-        .filter(|job| {
-            !checks
-                .iter()
-                .any(|check| check_stands_for(&check.job_name, job))
-        })
-        .cloned()
-        .collect())
+            .all(|check| matches!(check.status, CheckStatus::Success | CheckStatus::Skipped));
+    Ok(if settled {
+        checks.missing(expected)
+    } else {
+        Vec::new()
+    })
 }
 
 fn retry_of_key(new_batch: i64) -> String {
@@ -2878,7 +3649,8 @@ pub struct PrView {
     pub pr_number: Option<u64>,
     pub pr_url: Option<String>,
     /// The handoff's status word: `recorded`, `pushed`, `pr_open`,
-    /// `failed`, `merged`, `closed`, `abandoned`, `superseded`.
+    /// `failed`, `merged`, `closed`, `abandoned`, `superseded`; `waiting`
+    /// for a ready batch that could not be sent yet.
     pub handoff: String,
     /// The same for people: `checks running`, `green, waiting for a merge`,
     /// `failed: test`, ...
@@ -2891,32 +3663,21 @@ pub struct PrView {
 /// [`expected_checks`]): the text for an open PR comes from the same
 /// [`Checks::rollup_expecting`] the step decides with, on the checks it
 /// stored last.
-fn pr_view(conn: &Connection, handoff: &Handoff, expected: &[String]) -> Result<PrView> {
+fn pr_view(conn: &Connection, handoff: &Handoff, expected: &[ExpectedCheck]) -> Result<PrView> {
     let github = match handoff.status {
         HandoffStatus::Recorded | HandoffStatus::Pushed => "being sent".to_string(),
         HandoffStatus::PrOpen => {
-            let checks = Checks {
-                runs: checks_for(conn, handoff.id)?
-                    .into_iter()
-                    .map(|check| CheckRun {
-                        name: check.job_name,
-                        workflow: check.workflow,
-                        event: check.event,
-                        status: check.result,
-                        state: check.state,
-                        link: check.link,
-                        started_at: check.started_at,
-                        completed_at: check.completed_at,
-                    })
-                    .collect(),
-            };
+            let checks = stored_checks(conn, handoff)?;
             let pending = checks
                 .runs
                 .iter()
                 .any(|run| run.status == CheckStatus::Pending);
             let missing =
                 meta_get(conn, &missing_checks_key(handoff.id))?.filter(|text| !text.is_empty());
-            if let Some(missing) = missing {
+            let person = meta_get(conn, &person_key(handoff.id))?.filter(|text| !text.is_empty());
+            if let Some(person) = person {
+                person
+            } else if let Some(missing) = missing {
                 format!("green but expected checks missing: {missing}; waiting for a person")
             } else if checks.runs.is_empty() {
                 "waiting for checks".to_string()
@@ -2927,7 +3688,7 @@ fn pr_view(conn: &Connection, handoff: &Handoff, expected: &[String]) -> Result<
                     // Nothing is running, yet the step keeps waiting: a
                     // job of the local run has not shown up on GitHub.
                     Rollup::Pending => format!(
-                        "checks running (not reported yet: {})",
+                        "checks running (not judged yet: {})",
                         checks.missing(expected).join(", ")
                     ),
                     Rollup::Success => "green, waiting for a merge".to_string(),
@@ -2958,6 +3719,17 @@ fn pr_view(conn: &Connection, handoff: &Handoff, expected: &[String]) -> Result<
         HandoffStatus::Abandoned => "given up".to_string(),
         HandoffStatus::Superseded => "superseded".to_string(),
     };
+    let github = match other_owner(conn, handoff)? {
+        Some(owner)
+            if matches!(
+                handoff.status,
+                HandoffStatus::PrOpen | HandoffStatus::Failed
+            ) =>
+        {
+            format!("{github}; {}", waits_for_owner(&owner))
+        }
+        _ => github,
+    };
     let last_error = meta_get(conn, &error_key(handoff.head_branch()))?
         .filter(|text| !text.is_empty() && handoff.status.allows_push());
     Ok(PrView {
@@ -2978,6 +3750,18 @@ pub fn batch_pr_view(conn: &Connection, item: &Batch) -> Result<Option<PrView>> 
             handoff.kind == HandoffKind::Batch && handoff.head_branch() == item.branch
         });
     let expected = expected_checks(item.result.as_ref().map_or(&[][..], |result| &result.jobs));
+    if handoff.is_none() && item.state == BatchState::Ready {
+        // Nothing was sent yet; if that has a reason it is said.
+        return Ok(meta_get(conn, &error_key(&item.branch))?
+            .filter(|text| !text.is_empty())
+            .map(|error| PrView {
+                pr_number: None,
+                pr_url: None,
+                handoff: "waiting".to_string(),
+                github: "not sent".to_string(),
+                last_error: Some(error),
+            }));
+    }
     handoff
         .map(|handoff| pr_view(conn, &handoff, &expected))
         .transpose()
@@ -3039,13 +3823,6 @@ fn has_pr(handoff: &Handoff) -> bool {
                 | HandoffStatus::Failed
                 | HandoffStatus::Closed
         )
-}
-
-/// The name GitHub gives the check of a local job. The local run names a
-/// job `<workflow> / <job>`; `gh pr checks` reports the job's name alone
-/// (the workflow is a separate field).
-fn github_job_name(local: &str) -> &str {
-    local.split_once(" / ").map_or(local, |(_, job)| job)
 }
 
 /// Read a batch id as people write it: `7`, `#7`, `batch-7`,
@@ -3143,6 +3920,9 @@ fn no_state(command: &str) -> Error {
 pub struct RetryReport {
     /// The batch that was given up.
     pub old_batch: i64,
+    /// Its PR turned out to be merged: the batch has landed, and nothing
+    /// was given up or assembled.
+    pub already_merged: bool,
     /// Members whose hold was released: back in the pool.
     pub released: Vec<String>,
     /// The batch that replaces it, when one could be assembled.
@@ -3156,6 +3936,8 @@ pub struct RetryReport {
 /// `git land retry <batch>`: give up a batch that failed on GitHub and
 /// assemble its branches again.
 ///
+/// 0. GitHub is asked whether the PR was merged meanwhile. If so the batch
+///    lands and nothing else happens.
 /// 1. The old batch becomes `discarded`, the holds of its members are
 ///    released (they are back in the pool) and its local integration
 ///    branch is removed.
@@ -3180,38 +3962,42 @@ pub fn retry(ctx: &Context, batch_arg: &str) -> Result<RetryReport> {
     let conn = queue.conn();
     let old = decidable_batch(ctx, conn, batch_arg, "retry")?;
     let members = batch::included(conn, old.id)?;
-    let git = ctx.git_in(&ctx.repo.common_dir);
-
-    let (released, queued) = {
-        let _state = ctx.lock()?;
-        pull_back(ctx, &queue, &old, "retry")?;
-        let released = queue.atomic(|| {
-            batch::set_state(
-                conn,
-                old.id,
-                BatchState::Discarded,
-                Some("given up by `git land retry`; its branches were assembled again"),
-                ctx.clock.now(),
-            )?;
-            let mut released = Vec::new();
-            for member in &members {
-                let ours = queue.get(&member.branch)?.is_some_and(|entry| {
-                    entry.commit == member.commit && is_batch_hold(&entry, old.id)
-                });
-                if ours
-                    && queue
-                        .set_hold(&member.branch, &member.commit, false, None)?
-                        .applied()
-                {
-                    released.push(member.branch.clone());
-                }
-            }
-            Ok(released)
-        })?;
-        queue.requeue_stale(&git)?;
-        (released, !queue.list(Some(State::Queued))?.is_empty())
-    };
+    let github = GitHub::new(ctx);
     let mut warnings = Vec::new();
+
+    let mut first = Stepper::new(ctx, &github)?;
+    match first.merged_meanwhile(&old) {
+        Ok(true) => {
+            return Ok(RetryReport {
+                old_batch: old.id,
+                already_merged: true,
+                released: Vec::new(),
+                new_batch: None,
+                assembly: "nothing to assemble".to_string(),
+                step: first.report,
+            })
+        }
+        Ok(false) => {}
+        // Harmless here: branches that have landed drop out of the new
+        // assembly by themselves.
+        Err(err) => warnings.push(one_line(&format!(
+            "cannot ask GitHub whether batch {} was merged meanwhile: {err}",
+            old.id
+        ))),
+    }
+
+    // A person decided: counting starts again.
+    for member in &members {
+        meta_set(conn, &rebuilds_key(&member.branch), "")?;
+    }
+    let released = give_up(
+        ctx,
+        &queue,
+        &old,
+        &members,
+        "given up by `git land retry`; its branches were assembled again",
+    )?;
+    let queued = !queue.list(Some(State::Queued))?.is_empty();
     if let Some(warning) = batch::delete_integration_branch(ctx, &old) {
         warnings.push(warning);
     }
@@ -3223,53 +4009,25 @@ pub fn retry(ctx: &Context, batch_arg: &str) -> Result<RetryReport> {
             Err(err) => warnings.push(format!("checking the queued branches failed: {err}")),
         }
     }
-    let assembly = batch::assemble(
-        ctx,
-        &batch::Request {
-            trigger: Fired::manual(0),
-            dry_run: false,
-        },
-    )?;
-    let mut assembly_line = batch::summary_line(&assembly);
-    let mut new_batch = assembly.batch.clone().filter(|_| assembly.is_ready());
-    if new_batch.is_none() {
-        // Checking the queued branches may have reached a trigger, and the
-        // released branches were assembled there already.
-        let branches: HashSet<&str> = members
-            .iter()
-            .map(|member| member.branch.as_str())
-            .collect();
-        for item in batch::list(conn, None)? {
-            let alive = item.id > old.id
-                && !item.dry_run
-                && matches!(item.state, BatchState::Ready | BatchState::HandedOff);
-            if alive
-                && batch::included(conn, item.id)?
-                    .iter()
-                    .any(|member| branches.contains(member.branch.as_str()))
-            {
-                assembly_line = format!(
-                    "batch {} was assembled by a trigger while the branches were checked: {}",
-                    item.id, item.branch
-                );
-                new_batch = Some(item);
-                break;
-            }
-        }
-    }
-    if let Some(new) = &new_batch {
-        meta_set(conn, &retry_of_key(new.id), &old.id.to_string())?;
-        meta_set(conn, &successor_key(old.id), &new.id.to_string())?;
-    }
-    let mut step = Stepper::new(ctx, &GitHub::new(ctx))?.run()?;
+    let (assembly, new_batch) =
+        assemble_again(ctx, conn, &old, &members, &crate::engine::check_commit)?.unwrap_or_else(
+            || {
+                (
+                    "none now: another git-land process is assembling a batch".to_string(),
+                    None,
+                )
+            },
+        );
+    let mut step = Stepper::new(ctx, &github)?.run()?;
     drop(lock);
     warnings.append(&mut step.warnings);
     step.warnings = warnings;
     Ok(RetryReport {
         old_batch: old.id,
+        already_merged: false,
         released,
         new_batch,
-        assembly: assembly_line,
+        assembly,
         step,
     })
 }
@@ -3278,6 +4036,9 @@ pub fn retry(ctx: &Context, batch_arg: &str) -> Result<RetryReport> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SplitReport {
     pub batch: i64,
+    /// Its PR turned out to be merged: the batch has landed, and nothing
+    /// was split.
+    pub already_merged: bool,
     /// Members recorded for a regular PR of their own.
     pub sent: Vec<String>,
     /// Members that were not sent, with the reason (moved on, no longer
@@ -3304,6 +4065,24 @@ pub fn split(ctx: &Context, batch_arg: &str) -> Result<SplitReport> {
     let github = GitHub::new(ctx);
     let mut stepper = Stepper::new(ctx, &github)?;
     let old = decidable_batch(ctx, stepper.conn(), batch_arg, "split")?;
+    // Pushing branches that have landed would start runs for nothing, and
+    // GitHub opens no PR without a commit in it. When GitHub cannot be
+    // asked nothing could be sent either.
+    let merged = stepper.merged_meanwhile(&old).map_err(|err| {
+        Error::other(format!(
+            "cannot ask GitHub whether batch {} was merged meanwhile, so nothing was changed: {err}",
+            old.id
+        ))
+    })?;
+    if merged {
+        return Ok(SplitReport {
+            batch: old.id,
+            already_merged: true,
+            sent: Vec::new(),
+            skipped: Vec::new(),
+            step: stepper.report,
+        });
+    }
     let members = batch::included(stepper.conn(), old.id)?;
     let mut sent = Vec::new();
     let mut skipped = Vec::new();
@@ -3312,6 +4091,7 @@ pub fn split(ctx: &Context, batch_arg: &str) -> Result<SplitReport> {
         pull_back(ctx, &stepper.queue, &old, "split")?;
         stepper.queue.requeue_stale(&stepper.git)?;
         for member in &members {
+            meta_set(stepper.conn(), &rebuilds_key(&member.branch), "")?;
             let skip = |reason: String| Held {
                 branch: member.branch.clone(),
                 reason,
@@ -3376,6 +4156,7 @@ pub fn split(ctx: &Context, batch_arg: &str) -> Result<SplitReport> {
     drop(lock);
     Ok(SplitReport {
         batch: old.id,
+        already_merged: false,
         sent,
         skipped,
         step,
