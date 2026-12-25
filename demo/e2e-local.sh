@@ -25,7 +25,7 @@
 #
 # Output: one PASS/FAIL line per expectation. The first FAIL prints the output
 # of the last command and exits 1. XFAIL marks an expectation that is known not
-# to hold yet (an open defect, see docs/e2e-results.md); XPASS means the defect
+# to hold yet (an open defect, see notes/e2e-results.md); XPASS means the defect
 # is gone and the marker should be removed. Neither fails the script.
 
 set -uo pipefail

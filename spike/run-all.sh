@@ -20,7 +20,7 @@ ONLY=("$@")
 IMG=node:22-trixie-slim
 # Minimal argv: enough to run without prompts.
 MIN=(act pull_request --json --rm --pull=false -P "ubuntu-latest=$IMG" -s GITHUB_TOKEN=)
-# Recommended argv (see docs/act-findings.md).
+# Recommended argv (see notes/act-findings.md).
 FULL=("${MIN[@]}" --action-offline-mode
       -e "{SCRATCH}/event.json"
       --action-cache-path "{SCRATCH}/cache/act"

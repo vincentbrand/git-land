@@ -1154,7 +1154,7 @@ fn no_verify_skips_the_hook_which_is_why_it_is_not_a_lock() {
     let (repo, origin) = setup();
     let sha = repo.branch("agent/x", &[("x.txt", "x\n")]);
     assert_blocked(&push(&repo, &["origin", "agent/x"]), "blocked");
-    // The documented limit of a local hook: see docs/lock-options.md.
+    // The documented limit of a local hook: see docs/locks.html.
     push(&repo, &["--no-verify", "origin", "agent/x"]).assert_success();
     assert_eq!(
         remote_sha(&repo, &origin, "refs/heads/agent/x").unwrap(),

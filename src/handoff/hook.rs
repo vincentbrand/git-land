@@ -54,7 +54,7 @@
 //! an empty input cannot be an earlier command's leftovers.
 //!
 //! **The hook is a guard rail, not a lock**: `git push --no-verify` skips
-//! it. See `docs/lock-options.md`.
+//! it. See `docs/locks.html`.
 
 use std::path::{Path, PathBuf};
 

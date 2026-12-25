@@ -102,7 +102,7 @@ arm64" in the manual).
 | – | Robustness | pass with caveat: `check`, `work` and `go` do not handle signals (D1) |
 
 No verdict rule had to change: where real `act` could be compared with
-`docs/act-findings.md`, the classification was right. The differences that
+`notes/act-findings.md`, the classification was right. The differences that
 were seen are listed under "Real act against the findings note".
 
 ## Defects
@@ -528,7 +528,7 @@ costs half a minute.
 
 ## Real act against the findings note
 
-No classification differed from `docs/act-findings.md`. Differences in the
+No classification differed from `notes/act-findings.md`. Differences in the
 surroundings:
 
 1. **`-v` is in use.** The note says "not `-v`". The engine adds it when
