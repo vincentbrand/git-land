@@ -19,6 +19,7 @@ fn limits(concurrency: usize) -> Limits {
     Limits {
         max_checks: None,
         concurrency: Some(concurrency),
+        ..Limits::default()
     }
 }
 
@@ -766,14 +767,18 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
 
     // Every git call, with the directory it ran in. Inside a scratch
     // checkout (the tool's own repository) anything goes. Everywhere else
-    // only reading is allowed, plus cloning *into* the scratch area.
+    // only reading is allowed.
     let calls = std::fs::read_to_string(&log).unwrap();
     let scratch_root = repo.state_dir().join("worktrees");
     let scratch_root = scratch_root.to_str().unwrap();
-    let mut clones = 0;
+    let mut checkouts = 0;
     for call in calls.lines() {
         let (cwd, args) = call.split_once('\t').expect("cwd and arguments");
         if cwd.starts_with(scratch_root) {
+            if args.starts_with("init ") {
+                assert!(args.contains("--template="), "{call}");
+                checkouts += 1;
+            }
             continue;
         }
         let words: Vec<&str> = args.split_whitespace().collect();
@@ -783,13 +788,8 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
             index += 2;
         }
         let subcommand = words.get(index).copied().unwrap_or("");
-        if subcommand == "clone" {
-            clones += 1;
-            assert!(args.contains(scratch_root), "{call}");
-            assert!(
-                args.contains("--no-checkout") && args.contains("--template="),
-                "{call}"
-            );
+        // Is it a partial clone? Only reads.
+        if subcommand == "config" && words.get(index + 1) == Some(&"--get-regexp") {
             continue;
         }
         // The engine reads the target remote's URL to name the repository.
@@ -819,7 +819,7 @@ fn the_tool_never_asks_git_to_touch_a_branch_or_a_foreign_worktree() {
         );
     }
     assert!(
-        clones >= 2,
+        checkouts >= 2,
         "both branches got a scratch checkout:\n{calls}"
     );
 }

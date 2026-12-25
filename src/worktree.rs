@@ -5,12 +5,12 @@
 //! assembly, plan 04) gets its own checkout under `<state-dir>/worktrees/`:
 //!
 //! ```ignore
-//! let scratch = Scratch::create(ctx, &commit)?;   // self-contained clone
+//! let scratch = Scratch::create(ctx, &commit)?;   // self-contained repository
 //! engine::check_commit(ctx, scratch.path(), &commit, &opts)?;
 //! scratch.remove()?;                              // also happens on drop
 //! ```
 //!
-//! # Why a clone and not `git worktree add`
+//! # Why a repository of its own and not `git worktree add`
 //!
 //! In a linked worktree `.git` is a file that points at a host path. `act`
 //! copies the directory into a container, where that path does not exist,
@@ -33,6 +33,20 @@
 //! scratch checkout into the user's repository is [`export_commit`], which
 //! plan 04 uses to publish an integration branch.
 //!
+//! It is put together here (`git init`, then the object files are linked
+//! in) and not with `git clone`: a clone starts out with the user's
+//! branches and a remote, which had to be deleted again, copies nothing
+//! but branches when the source is shallow, and trips over settings such
+//! as `clone.defaultRemoteName`.
+//!
+//! Every git command in a scratch checkout is bound to it
+//! ([`crate::git::Git::scratch`]): the directory lies inside the user's
+//! git directory, and git would otherwise fall back to the user's
+//! repository when the checkout is being deleted at that moment.
+//!
+//! Submodules are not filled in: [`unfilled_submodules`] names them, and
+//! the verdict engine answers unknown for such a checkout.
+//!
 //! # Crash cleanup
 //!
 //! A process that creates scratch checkouts or claims queue entries has an
@@ -53,7 +67,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::git::Git;
+use crate::git::{gate, Git, GitError};
 use crate::queue::WorkerId;
 use crate::state::StateDir;
 
@@ -246,40 +260,40 @@ impl Scratch {
 
     fn populate(&self, ctx: &Context, commit: &str) -> Result<()> {
         let source = &ctx.repo.common_dir;
-        // A local clone links (or copies) the whole object store, so the
-        // commit is there whether or not a ref leads to it, and no object
-        // negotiation can refuse an unadvertised SHA. An empty template
-        // keeps hooks out.
-        ctx.git_in(source).run([
-            OsStr::new("clone"),
-            OsStr::new("--quiet"),
-            OsStr::new("--local"),
-            OsStr::new("--no-checkout"),
-            OsStr::new("--no-tags"),
-            OsStr::new("--template="),
-            OsStr::new("--config"),
-            OsStr::new("core.hooksPath=/dev/null"),
-            OsStr::new("--"),
-            source.as_os_str(),
-            self.path.as_os_str(),
-        ])?;
+        let shared = ctx.shared_git();
         let git = self.git();
-
-        // A source with alternates hands them down; the container cannot
-        // see those host paths, so pull the objects in and cut the link.
-        let alternates = self
-            .path
-            .join(".git")
-            .join("objects")
-            .join("info")
-            .join("alternates");
-        if alternates.exists() {
-            git.run(["repack", "-a", "-d", "--quiet"])?;
-            std::fs::remove_file(&alternates)
-                .map_err(|err| Error::path("remove", &alternates, err))?;
+        // Older versions of git do not know the question; they only have
+        // the one format.
+        let format = shared
+            .run(["rev-parse", "--show-object-format"])
+            .ok()
+            .filter(|format| format == "sha256")
+            .unwrap_or_else(|| "sha1".to_string());
+        std::fs::create_dir_all(&self.path)
+            .map_err(|err| Error::path("create", &self.path, err))?;
+        // An empty template keeps hooks out.
+        git.run([
+            "init",
+            "--quiet",
+            "--template=",
+            &format!("--object-format={format}"),
+        ])?;
+        let git_dir = self.path.join(".git");
+        {
+            let _pass = gate::enter();
+            // Every object of the repository, so the commit is there
+            // whether or not a ref leads to it.
+            link_objects(&source.join("objects"), &git_dir.join("objects"))?;
+            // Where the history of a shallow clone ends.
+            let shallow = source.join("shallow");
+            if shallow.is_file() {
+                std::fs::copy(&shallow, git_dir.join("shallow"))
+                    .map_err(|err| Error::path("copy", &shallow, err))?;
+            }
         }
-
         for (key, value) in [
+            ("core.hooksPath", "/dev/null"),
+            ("core.fsmonitor", "false"),
             ("user.name", SCRATCH_USER_NAME),
             ("user.email", SCRATCH_USER_EMAIL),
             ("commit.gpgsign", "false"),
@@ -290,18 +304,29 @@ impl Scratch {
         ] {
             git.run(["config", "--local", key, value])?;
         }
-        // Nothing pushable, no branches: just the commit.
-        git.run(["remote", "remove", "origin"])?;
-        git.run([
-            "checkout",
-            "--quiet",
-            "--detach",
-            "--end-of-options",
-            &format!("{commit}^{{commit}}"),
-        ])?;
-        let branches = git.run(["for-each-ref", "--format=%(refname)", "refs/heads/"])?;
-        for branch in branches.lines().filter(|line| !line.is_empty()) {
-            git.run(["update-ref", "-d", branch])?;
+        if let Some(why) = missing_objects(&shared, commit) {
+            return Err(Error::other(why));
+        }
+        // Detached at the commit: there is no branch and no remote.
+        let target = format!("{commit}^{{commit}}");
+        // Forced, because a first try may have left half of the files.
+        let checkout = || git.run(["checkout", "--quiet", "--force", "--detach", &target, "--"]);
+        if let Err(err) = checkout() {
+            let GitError::Failed { stderr, .. } = &err else {
+                return Err(err.into());
+            };
+            if !stderr.contains("filter") && !stderr.contains("lfs") {
+                return Err(err.into());
+            }
+            // Git LFS files whose content is not on this machine (`git
+            // fetch` does not bring it).
+            let remote = &ctx.config.target.remote;
+            if !shared.fetch_lfs(remote, commit) || checkout().is_err() {
+                return Err(Error::other(format!(
+                    "the Git LFS files of {} are not on this machine and could not be fetched from {remote}; run `git lfs fetch {remote} {commit}`",
+                    crate::queue::short(commit)
+                )));
+            }
         }
         // act copies files and leaves empty directories out. Without one
         // loose ref the job's `.git` has no `refs/`, and git says "not a
@@ -328,7 +353,7 @@ impl Scratch {
 
     /// git inside the scratch checkout (its own repository).
     pub fn git(&self) -> Git {
-        Git::new(&self.path)
+        Git::scratch(&self.path)
     }
 
     /// Delete the checkout, with whatever the check left in it.
@@ -344,6 +369,198 @@ impl Drop for Scratch {
             let _ = remove_scratch(&self.path);
         }
     }
+}
+
+/// How often the packs are looked at again when `git gc` replaces them
+/// while they are being linked.
+const PACK_ATTEMPTS: u32 = 5;
+
+/// Give the object store `to` every object of the store `from`, and of
+/// the stores that one borrows from (`objects/info/alternates`): hard
+/// links where the file system allows, else copies.
+///
+/// Safe while git works in the source: an object that moves from a loose
+/// file into a pack meanwhile is found there, because the packs come last;
+/// packs that are replaced meanwhile are read again.
+fn link_objects(from: &Path, to: &Path) -> Result<()> {
+    let mut stores = vec![from.to_path_buf()];
+    let mut at = 0;
+    while at < stores.len() {
+        let store = stores[at].clone();
+        at += 1;
+        let list = store.join("info").join("alternates");
+        let text = match std::fs::read_to_string(&list) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(Error::path("read", &list, err)),
+        };
+        for line in text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            if line.starts_with('"') {
+                return Err(Error::other(format!(
+                    "{} names a path git had to quote; that is not supported",
+                    list.display()
+                )));
+            }
+            let other = store.join(line);
+            if other.is_dir() && !stores.contains(&other) {
+                stores.push(other);
+            }
+        }
+        link_store(&store, to)?;
+    }
+    Ok(())
+}
+
+fn link_store(from: &Path, to: &Path) -> Result<()> {
+    for (name, dir) in list_dir(from)? {
+        if name.len() != 2 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let target = to.join(&name);
+        std::fs::create_dir_all(&target).map_err(|err| Error::path("create", &target, err))?;
+        for (object, path) in list_dir(&dir)? {
+            if gate::is_closed() {
+                return Err(Error::other("git-land is being stopped"));
+            }
+            if object.bytes().all(|b| b.is_ascii_hexdigit()) {
+                // Gone meanwhile: it is in a pack by now.
+                link_file(&path, &target.join(&object))?;
+            }
+        }
+    }
+    let packs = to.join("pack");
+    std::fs::create_dir_all(&packs).map_err(|err| Error::path("create", &packs, err))?;
+    for _ in 0..PACK_ATTEMPTS {
+        if link_packs(&from.join("pack"), &packs)? {
+            return Ok(());
+        }
+    }
+    Err(Error::other(format!(
+        "the packs in {} keep changing; is `git gc` running?",
+        from.display()
+    )))
+}
+
+/// One pass over the packs; false when one disappeared in the middle.
+fn link_packs(from: &Path, to: &Path) -> Result<bool> {
+    let names: Vec<(String, PathBuf)> = list_dir(from)?;
+    for (index, path) in &names {
+        let Some(base) = index.strip_suffix(".idx") else {
+            continue;
+        };
+        if to.join(index).exists() {
+            continue;
+        }
+        // The index last: with it the pack is in use.
+        for extension in ["pack", "rev", "promisor", "mtimes", "idx"] {
+            let name = format!("{base}.{extension}");
+            let source = path.with_file_name(&name);
+            let linked = link_file(&source, &to.join(&name))?;
+            if !linked && matches!(extension, "pack" | "idx") {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Link or copy one file; false when it is not there (any more).
+fn link_file(from: &Path, to: &Path) -> Result<bool> {
+    use std::io::ErrorKind::{AlreadyExists, NotFound};
+    match std::fs::hard_link(from, to) {
+        Ok(()) => return Ok(true),
+        Err(err) if err.kind() == AlreadyExists => return Ok(true),
+        Err(err) if err.kind() == NotFound && !from.exists() => return Ok(false),
+        // Another file system, or links are not allowed: copy.
+        Err(_) => {}
+    }
+    match std::fs::copy(from, to) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == NotFound && !from.exists() => Ok(false),
+        Err(err) => Err(Error::path("copy", from, err)),
+    }
+}
+
+/// Does the repository leave objects out until they are needed (`git clone
+/// --filter=...`)?
+pub fn is_partial_clone(git: &Git) -> bool {
+    git.run_unchecked([
+        "config",
+        "--get-regexp",
+        r"^(extensions\.partialclone|remote\..*\.promisor)$",
+    ])
+    .is_ok_and(|output| output.success() && !output.stdout.trim().is_empty())
+}
+
+/// What a person does about a partial clone.
+pub const PARTIAL_CLONE_HELP: &str = "this is a partial clone (`git clone --filter`): make it complete with `git config --unset-all remote.<remote>.partialclonefilter` and `git fetch --refetch <remote>`";
+
+/// Why `commit` cannot be checked out without asking a remote for files;
+/// `None` when everything is here. Only asked of a partial clone.
+fn missing_objects(git: &Git, commit: &str) -> Option<String> {
+    if !is_partial_clone(git) {
+        return None;
+    }
+    let listed = git
+        .run([
+            "rev-list",
+            "--objects",
+            "--no-walk",
+            "--missing=print",
+            commit,
+        ])
+        .ok()?;
+    let missing = listed.lines().filter(|line| line.starts_with('?')).count();
+    (missing > 0).then(|| {
+        format!(
+            "{missing} files of {} are not on this machine; {PARTIAL_CLONE_HELP}",
+            crate::queue::short(commit)
+        )
+    })
+}
+
+/// The submodules a check in `workdir` would miss, by path: those whose
+/// directory is empty there, when the commit does something with
+/// submodules at all. Scratch checkouts never fill them in.
+///
+/// GitHub's checkout leaves them empty too unless the workflow asks for
+/// them (`submodules: true`, `git submodule update` in a step or a
+/// script), so a commit in which no file but `.gitmodules` mentions
+/// submodules is judged like any other.
+pub fn unfilled_submodules(git: &Git, workdir: &Path) -> Result<Vec<String>> {
+    let listed = git.run(["ls-files", "--stage", "-z"])?;
+    let empty: Vec<String> = listed
+        .split('\0')
+        .filter(|line| line.starts_with("160000 "))
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(_, path)| path.to_string())
+        .filter(|path| {
+            std::fs::read_dir(workdir.join(path))
+                .map_or(true, |mut entries| entries.next().is_none())
+        })
+        .collect();
+    if empty.is_empty() {
+        return Ok(empty);
+    }
+    let mentions = git.run_unchecked([
+        "grep",
+        "--quiet",
+        "--ignore-case",
+        "submodule",
+        "HEAD",
+        "--",
+        ":(top)",
+        ":(top,exclude).gitmodules",
+    ])?;
+    // 1: no match. Anything else that is not a match is a doubt.
+    Ok(if mentions.code == Some(1) {
+        Vec::new()
+    } else {
+        empty
+    })
 }
 
 /// Delete one scratch directory. Idempotent.
@@ -380,7 +597,7 @@ pub fn export_commit(
             "refusing to export to `{refname}`: only refs/heads/land/* and refs/land/* are written by git-land"
         )));
     }
-    let main = ctx.git_in(&ctx.repo.common_dir);
+    let main = ctx.shared_git();
     if !overwrite && main.rev_parse(refname).is_ok() {
         return Err(Error::other(format!(
             "refusing to overwrite `{refname}`: it already exists"

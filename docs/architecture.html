@@ -227,7 +227,7 @@ exit 1</code></pre>
   <svg class="wide" viewBox="0 0 880 400" role="img" aria-label="Pipeline of one check: scratch checkout, preflight, cache lookup, run act, classify, aggregate and store.">
     <g>
       <circle class="fx" cx="34" cy="38" r="13"/><text class="b w" x="34" y="43" text-anchor="middle">1</text>
-      <rect class="box" x="62" y="14" width="370" height="48" rx="6"/><text class="b" x="78" y="35">Scratch checkout</text><text class="s" x="78" y="52">a private clone at exactly the commit to test</text>
+      <rect class="box" x="62" y="14" width="370" height="48" rx="6"/><text class="b" x="78" y="35">Scratch checkout</text><text class="s" x="78" y="52">a private copy at exactly the commit to test</text>
       <text class="s" x="460" y="42">Your own working folder is never used.</text>
     </g>
     <path class="ln" d="M247 62V76" marker-end="url(#ar)"/>
@@ -340,7 +340,7 @@ exit 1</code></pre>
 </figure>
 
 <p>The folder is called <code>worktrees/</code>, but the copies are full <strong>clones</strong>, not Git worktrees. That is a correction made after testing: in a Git worktree the <code>.git</code> entry is a small file pointing at a path on your computer. Inside the Docker container that path does not exist, so any test step that runs a <code>git</code> command fails, and the branch would look red for no reason. A clone has a real <code>.git</code> folder and avoids the problem.</p>
-<p>The scratch clone has no remote and no branches, so nothing in it can be pushed anywhere by accident. It is not registered in your repository: <code>git worktree list</code> and your refs look exactly as before.</p>
+<p>The scratch repository has no remote and no branches, so nothing in it can be pushed anywhere by accident. It is not registered in your repository: <code>git worktree list</code> and your refs look exactly as before.</p>
 
 <h2 id="queue">The queue and the worker</h2>
 <p>The queue is one table in a small database file. Each row is one branch at one commit, in one of the <a href="usage.html#lifecycle">states</a>. Three rules make it dependable:</p>

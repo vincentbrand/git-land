@@ -436,7 +436,14 @@ pub fn check_commit_with(
         Some(version) => cache::key(ctx, &tree, version)?,
         None => None,
     };
-    if let (false, Some(key)) = (opts.no_cache, &key) {
+    // Without the submodules a job needs, neither red nor green means
+    // anything (nor does a result stored before this was looked at).
+    let unfilled = if planned.jobs.is_empty() {
+        Vec::new()
+    } else {
+        crate::worktree::unfilled_submodules(&git, workdir)?
+    };
+    if let (false, true, Some(key)) = (opts.no_cache, unfilled.is_empty(), &key) {
         if let Some(mut result) = cache::lookup(ctx, key)? {
             result.commit = wanted;
             apply_overrides(&mut result, overrides)?;
@@ -469,6 +476,20 @@ pub fn check_commit_with(
         .map_err(|err| Error::path("write", &path, err))?;
         Ok(path)
     };
+
+    if !unfilled.is_empty() {
+        let text = format!(
+            "the commit uses submodules and local checks do not fill them in ({}): only GitHub can judge this",
+            unfilled.join(", ")
+        );
+        let log = note(&text)?;
+        let jobs = planned
+            .jobs
+            .iter()
+            .map(|job| unknown_job(job, reason::SUBMODULES_MISSING, &text))
+            .collect();
+        return Ok(finish(jobs, log));
+    }
 
     if planned.jobs.is_empty() {
         let why = planned.empty_reason.unwrap_or_else(|| {
