@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step by step &amp; scenarios · git land manual</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkx" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkr" d="M0 0L10 5L0 10z"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mka" d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
+  <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+</div></header>
+<div class="wrap layout">
+<nav class="sidebar" aria-label="Manual pages">
+<h4>Start here</h4><ul>
+<li><a href="index.html">What git land is</a></li>
+<li><a href="getting-started.html">Requirements & setup</a></li>
+<li><a href="workflow.html" class="current" aria-current="page">Step by step & scenarios</a></li>
+<li><ul class="toc">
+<li><a href="#fit">Where it fits in your Git habits</a></li>
+<li><a href="#faq">add, branches, tags: the short answers</a></li>
+<li><a href="#walkthrough">Walkthrough: one branch, start to landed</a></li>
+<li><a href="#handsoff">The same, hands-off</a></li>
+<li><a href="#every-command">Every command, and when to call it</a></li>
+<li><a href="#scenarios">Scenarios: I want to … → type this</a></li>
+<li><a href="#cheatsheet">Cheat sheet</a></li>
+</ul></li>
+<li><a href="usage.html">Using it day to day</a></li>
+</ul>
+<h4>Reference</h4><ul>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="architecture.html">Architecture & hooks</a></li>
+<li><a href="locks.html">Push gate & locks</a></li>
+<li><a href="limitations.html">Status & known limits</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+</nav>
+<main class="content">
+<h1>Step by step & scenarios</h1>
+<p class="lede">Where <code>git land</code> fits next to the Git commands you already type, one branch followed from the first commit until it has landed, every command with the moment to use it, and a list of everyday situations with the exact commands to copy.</p>
+
+<h2 id="fit">Where it fits in your Git habits</h2>
+<p>git land does <strong>not</strong> replace <code>git add</code> or <code>git commit</code>. You keep working on a branch exactly as before. What changes is the last step: instead of <code>git push</code> and opening a pull request yourself, you hand the branch to git land.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Step</th><th>Plain Git and GitHub</th><th>With git land</th></tr></thead>
+<tbody>
+<tr><td>Start work</td><td><code>git switch -c feature/x develop</code></td><td>the same</td></tr>
+<tr><td>Stage changes</td><td><code>git add -A</code></td><td>the same (<code>git add</code>, not <code>git land add</code>)</td></tr>
+<tr><td>Save a commit</td><td><code>git commit -m "…"</code></td><td>the same</td></tr>
+<tr><td>Send it</td><td><code>git push -u origin feature/x</code></td><td><strong><code>git land add</code></strong> (or nothing: the runner picks up <code>agent/*</code> branches by itself)</td></tr>
+<tr><td>Open the pull request</td><td>on github.com or <code>gh pr create</code></td><td>git land opens it, for a whole batch of branches at once</td></tr>
+<tr><td>Wait for CI</td><td>GitHub runs once per branch</td><td>checked locally first; GitHub runs once per batch</td></tr>
+<tr><td>Merge</td><td>you press merge</td><td>you press merge on the batch PR (or <code>handoff.auto_merge = true</code>)</td></tr>
+<tr><td>Update your copy</td><td><code>git switch develop &amp;&amp; git pull</code></td><td>the same</td></tr>
+</tbody></table></div>
+<div class="note">
+  <span class="label">The one-line version</span>
+  <p><code>git land add</code> means “this branch is finished, please test it and send it”. Type it where you used to type <code>git push</code>.</p>
+</div>
+
+<h2 id="faq">add, branches, tags: the short answers</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Question</th><th>Answer</th></tr></thead>
+<tbody>
+<tr><td>When do I type <code>git land add</code>?</td><td>After your last <code>git commit</code> on a branch, when the branch is ready to be reviewed and merged. Not after every <code>git add</code>, not before committing.</td></tr>
+<tr><td>Do I run it <em>on</em> the branch?</td><td>Either. On the branch: <code>git land add</code> takes the branch you are on. From anywhere: <code>git land add feature/x</code>. It only reads the branch's latest commit; nothing is checked out or changed.</td></tr>
+<tr><td>Does it replace <code>git add</code> or <code>git commit</code>?</td><td>No. Those stay. <code>git land add</code> replaces <code>git push</code> plus opening a pull request.</td></tr>
+<tr><td>Are my uncommitted changes included?</td><td>No. Only committed work is checked. Commit first.</td></tr>
+<tr><td>Do I tag the branch?</td><td>No. There are no tags or labels to set. git land tracks the branch by its name and exact commit. (Git tags for releases are a separate matter: see <a href="#s-release">tagging a release</a>.)</td></tr>
+<tr><td>Does the branch need a special name?</td><td>No, for <code>git land add</code> any name works except the target branch (<code>develop</code>) and <code>land/…</code>. Only the automatic pickup of <code>git land run</code> looks at names: <code>watch.branches</code>, by default <code>agent/*</code>.</td></tr>
+<tr><td>Do I push the branch first?</td><td>No. git land pushes it when it is sent. After <code>git land init</code> a plain <code>git push</code> is refused anyway.</td></tr>
+<tr><td>I committed more after adding. Add again?</td><td>Yes: <code>git land add</code> again. The old result is thrown away and the new commit is checked. With the runner watching that branch name, it happens by itself.</td></tr>
+<tr><td>Can I keep working while it checks?</td><td>Yes. The check runs in a private copy. You can switch branches, edit and commit freely.</td></tr>
+</tbody></table></div>
+
+<h2 id="walkthrough">Walkthrough: one branch, start to landed</h2>
+<p>This is the manual way, without the background runner, so you see every step. It assumes <a href="getting-started.html#own-repo">setup</a> is done: <code>git land init</code> ran, <code>git land doctor</code> shows only <code>ok</code>, and batches go to <code>origin/develop</code> (the default).</p>
+<ol class="steps">
+<li><h3>Start a branch from an up-to-date develop</h3>
+<pre><code>git switch develop
+git pull
+git switch -c feature/login-fix</code></pre></li>
+
+<li><h3>Work and commit as usual</h3>
+<pre><code><span class="c"># edit files …</span>
+git add -A
+git commit -m "Fix login redirect"</code></pre>
+<p>Commit as often as you like. Nothing is sent and nothing is checked yet.</p></li>
+
+<li><h3>Optional: ask for a verdict right now</h3>
+<pre><code>git land check</code></pre>
+<p>Runs your GitHub workflow locally on this branch and prints green, red or unknown per job. It changes nothing and queues nothing; it is a “would this pass?” question. Exit code 0 green, 1 red, 2 unknown.</p></li>
+
+<li><h3>Hand the branch over</h3>
+<pre><code>git land add</code></pre>
+<p>Prints <code>queued feature/login-fix at &lt;commit&gt;</code>. This is the moment you used to type <code>git push</code>.</p></li>
+
+<li><h3>Let it be checked</h3>
+<pre><code>git land work</code></pre>
+<p>Checks everything in the queue once and prints one line per branch. (If <code>git land run</code> is running, skip this: the runner does it.)</p></li>
+
+<li><h3>Look at the result</h3>
+<pre><code>git land status                     <span class="c"># everything</span>
+git land status feature/login-fix   <span class="c"># this branch in detail</span></code></pre>
+<ul>
+  <li><span class="chip green">green</span>: the branch is in the <strong>pool</strong>, waiting for a batch. Go on.</li>
+  <li><span class="chip red">red</span>: read the <code>failing job</code>, <code>failing step</code> and <code>log</code> lines, fix, <code>git commit</code>, <code>git land add</code> again. Go back to step 5.</li>
+  <li><span class="chip amber">unknown</span>: nothing to do. It will be sent as its own pull request, so GitHub decides. The <code>reason</code> says why; some reasons can be fixed in the settings (<a href="usage.html#unknown">list</a>).</li>
+</ul></li>
+
+<li><h3>Send the batch</h3>
+<pre><code>git land go --dry-run   <span class="c"># optional: merge and test the batch, send nothing</span>
+git land go</code></pre>
+<p>Merges every green branch in the pool onto the latest <code>develop</code>, tests the combination once more, pushes it as <code>land/batch-N</code> and opens <strong>one</strong> pull request. The last line shows its URL. Unknown branches waiting to be sent go out in the same step, each with its own pull request. Batches also close by themselves when a trigger fires (20 commits, 500 lines or 6 hours by default); <code>go</code> is “now, whatever the numbers say”.</p></li>
+
+<li><h3>Review and merge on GitHub</h3>
+<p>Open the URL. GitHub runs CI once for the whole batch. Review and merge it as you would any pull request.</p></li>
+
+<li><h3>Let git land notice the merge</h3>
+<pre><code>git land go       <span class="c"># without a runner: one handoff step, follows open PRs</span>
+git land status</code></pre>
+<p>The batch shows <code>landed</code>, and so does <code>feature/login-fix</code>. With the runner up this happens by itself within a minute or so.</p></li>
+
+<li><h3>Tidy up</h3>
+<pre><code>git switch develop
+git pull
+git branch -d feature/login-fix</code></pre>
+<p>Or set <code>handoff.delete_landed_branches = true</code> and landed branches are deleted for you.</p></li>
+</ol>
+
+<h3>The whole walkthrough as one block</h3>
+<pre><code>git switch develop &amp;&amp; git pull
+git switch -c feature/login-fix
+<span class="c"># … edit …</span>
+git add -A &amp;&amp; git commit -m "Fix login redirect"
+git land add
+git land work
+git land status feature/login-fix
+git land go
+<span class="c"># … merge the PR on GitHub …</span>
+git land go &amp;&amp; git land status
+git switch develop &amp;&amp; git pull &amp;&amp; git branch -d feature/login-fix</code></pre>
+
+<h2 id="handsoff">The same, hands-off</h2>
+<p>With the runner on, the only git land command in the loop is the one you start once. This is how AI agents are meant to use it: they commit to <code>agent/…</code> branches and never type a git land command.</p>
+<pre><code><span class="c"># once per repository</span>
+git land run --install      <span class="c"># or `git land run` in a spare terminal</span>
+
+<span class="c"># every change from now on</span>
+git switch -c agent/login-fix develop
+<span class="c"># … edit …</span>
+git add -A &amp;&amp; git commit -m "Fix login redirect"
+<span class="c"># that's it: after 30 quiet seconds the runner queues, checks, batches and sends it</span>
+
+git land status             <span class="c"># whenever you want to look</span></code></pre>
+<p>Branches with other names (<code>feature/…</code>, <code>fix/…</code>) are only picked up if you list them, so people can keep half-done work out of it:</p>
+<pre><code><span class="c"># .git-land.toml</span>
+[watch]
+branches = ["agent/*", "feature/*"]</code></pre>
+<p>Or leave the names alone and type <code>git land add</code> when a branch is ready; the runner does the rest.</p>
+
+<h2 id="every-command">Every command, and when to call it</h2>
+<p><code>git land -h</code> lists them. (<code>git land --help</code> does not work: Git intercepts it. Use <code>-h</code> or <code>git-land --help</code>.) Every command works from any worktree of the repository.</p>
+
+<h3 id="c-init"><code>git land init</code>: once per clone</h3>
+<pre><code>git land init</code></pre>
+<p>Writes <code>.git-land.toml</code> (left alone if it exists), creates <code>.git/land/</code> and installs the pre-push gate. <strong>Call it</strong> once when you adopt git land in a clone, after reading <a href="getting-started.html#gate-warning">the gate warning</a>. Commit the settings file afterwards: <code>git add .git-land.toml &amp;&amp; git commit -m "Add git-land settings"</code>.</p>
+
+<h3 id="c-doctor"><code>git land doctor</code>: when something seems off</h3>
+<pre><code>git land doctor</code></pre>
+<p>Checks git, Docker (installed <em>and</em> running), act, the runner images, gh and its login, the gate and the workflow triggers. <strong>Call it</strong> after installing, after an upgrade of Docker or act, and first whenever every branch suddenly comes back unknown. Exit 1 means something is marked <code>FAIL</code>.</p>
+
+<h3 id="c-config"><code>git land config</code>: what settings are in force</h3>
+<pre><code>git land config</code></pre>
+<p>Prints the settings after defaults, <code>.git-land.toml</code> and <code>.git/land/config.local.toml</code> are combined. <strong>Call it</strong> when you are not sure an edit took effect or which file wins.</p>
+
+<h3 id="c-check"><code>git land check [branch] [--json]</code>: a quick verdict, nothing queued</h3>
+<pre><code>git land check                    <span class="c"># the branch you are on</span>
+git land check feature/login-fix  <span class="c"># another branch</span>
+git land check --json             <span class="c"># for scripts</span></code></pre>
+<p>Tests one branch now and prints a verdict per job. It queues nothing and sends nothing. <strong>Call it</strong> before you consider a branch done, when trying git land on a new repository (rollout stage 1), or in a script that needs exit code 0/1/2.</p>
+
+<h3 id="c-add"><code>git land add [branch]</code>: “this branch is ready”</h3>
+<pre><code>git land add                      <span class="c"># the branch you are on</span>
+git land add feature/login-fix    <span class="c"># or name it</span></code></pre>
+<p>Queues the branch at its latest commit. <strong>Call it</strong> after your last commit, where you used to push; and again after every fix commit to a red branch. Adding the same commit twice does nothing; adding a newer commit replaces the old entry.</p>
+
+<h3 id="c-remove"><code>git land remove &lt;branch&gt;</code>: “not yet after all”</h3>
+<pre><code>git land remove feature/login-fix</code></pre>
+<p>Takes the branch out of the queue; the branch itself is untouched. <strong>Call it</strong> when you queued something too early, or to force a fresh check of the same commit (<code>remove</code>, then <code>add</code>). The runner does not pick a removed branch up again until it gets a new commit.</p>
+
+<h3 id="c-work"><code>git land work [--once] [--max N]</code>: check the queue now</h3>
+<pre><code>git land work            <span class="c"># everything queued</span>
+git land work --once     <span class="c"># just the next one</span></code></pre>
+<p>Hidden from <code>-h</code> because the runner does this continuously. <strong>Call it</strong> only when no runner is running.</p>
+
+<h3 id="c-status"><code>git land status [branch] [--json]</code>: where is everything</h3>
+<pre><code>git land status
+git land status feature/login-fix
+git land status --json</code></pre>
+<p>The queue with each branch's state and verdict, the pool, how close each batch trigger is, every batch with its pull request, and whether a runner is alive. With a branch name: everything about that branch, including the failing step, the log file and a <code>next:</code> line that says what to do. <strong>Call it</strong> whenever you wonder what happened. It is read-only and safe at any time.</p>
+
+<h3 id="c-go"><code>git land go [--dry-run] [--json]</code>: send the batch now</h3>
+<pre><code>git land go --dry-run    <span class="c"># merge + test locally, push nothing</span>
+git land go              <span class="c"># merge + test + push + open one PR</span></code></pre>
+<p>Closes the batch whatever the triggers say, and runs one handoff step: sends what is ready, sends unknown branches as their own PRs, and follows open PRs (merged → <code>landed</code>). <strong>Call it</strong> when you want your green branches on GitHub now, and without a runner also to pick up GitHub's answer after a merge. Needs <code>init</code> and a logged-in <code>gh</code>; <code>--dry-run</code> needs neither.</p>
+
+<h3 id="c-run"><code>git land run</code>: do all of it automatically</h3>
+<pre><code>git land run                  <span class="c"># foreground, until Ctrl-C</span>
+git land run --once           <span class="c"># one full round, then exit (cron, first try)</span>
+git land run --install        <span class="c"># as a login service (launchd / systemd)</span>
+git land run --uninstall      <span class="c"># remove that service</span>
+tail -f .git/land/logs/runner.log</code></pre>
+<p>Picks up <code>watch.branches</code>, checks, batches, hands off and follows PRs. One per repository. <strong>Call it</strong> once you trust the results (rollout stage 4), and always when AI agents produce the branches.</p>
+
+<h3 id="c-retry"><code>git land retry &lt;batch&gt;</code>: the batch failed on GitHub, you fixed it</h3>
+<pre><code>git land status               <span class="c"># find the batch number, e.g. 2</span>
+<span class="c"># fix and commit on the branch that broke it, then:</span>
+git land retry 2</code></pre>
+<p>Gives up the failed batch, checks its branches again at their new commits, builds and sends a new batch, and closes the old PR with a link to the new one. <strong>Call it</strong> when you know what went wrong and committed a fix. <code>2</code>, <code>#2</code> and <code>land/batch-2</code> all work.</p>
+
+<h3 id="c-split"><code>git land split &lt;batch&gt;</code>: the batch failed and you don't know why</h3>
+<pre><code>git land split 2</code></pre>
+<p>Sends every branch of the batch as its own pull request (label <code>land:unverified-locally</code>) and closes the batch PR. GitHub then shows which branch fails. <strong>Call it</strong> when you cannot tell which branch is to blame. It costs one paid run per branch.</p>
+
+<h3 id="c-skips"><code>git land skips</code>: jobs it no longer tries or trusts</h3>
+<pre><code>git land skips                       <span class="c"># list</span>
+git land skips clear ci.yml/test     <span class="c"># trust one job again</span>
+git land skips clear --all</code></pre>
+<p><strong>Call it</strong> when a job keeps showing as unknown although you fixed its cause (a new image, a secret added), or after fixing a job that passed locally but failed on GitHub.</p>
+
+<h3 id="c-report"><code>git land report [--since DATE] [--json]</code>: did it pay off</h3>
+<pre><code>git land report
+git land report --since 2026-12-01</code></pre>
+<p>Branches processed, batches sent, paid runs avoided, estimated minutes and money saved, unknown rate per job. <strong>Call it</strong> weekly during the rollout, and when someone asks whether it is worth it.</p>
+
+<h2 id="scenarios">Scenarios: I want to … → type this</h2>
+
+<h3 id="s-first">Try git land on a repository without changing anything</h3>
+<pre><code>cd /path/to/repo
+git land doctor
+git land check some-branch</code></pre>
+<p>No <code>init</code>, no gate, nothing pushed. Count the unknown jobs: that tells you whether git land can pay off here.</p>
+
+<h3 id="s-one">Send a finished branch</h3>
+<pre><code>git switch feature/login-fix
+git land add
+git land work      <span class="c"># skip if the runner is up</span>
+git land go</code></pre>
+
+<h3 id="s-many">Send three finished branches in one PR</h3>
+<pre><code>git land add feature/a
+git land add feature/b
+git land add fix/c
+git land work
+git land status    <span class="c"># all three in the pool?</span>
+git land go        <span class="c"># one batch, one PR, one CI run</span></code></pre>
+
+<h3 id="s-red">My branch came back red</h3>
+<pre><code>git land status feature/login-fix          <span class="c"># failing job, step and log path</span>
+less .git/land/logs/check-….log             <span class="c"># the path from the "log:" line</span>
+git switch feature/login-fix
+<span class="c"># … fix …</span>
+git add -A &amp;&amp; git commit -m "Fix the failing test"
+git land add                                <span class="c"># checked again at the new commit</span></code></pre>
+<p>A red branch never leaves your machine. Nothing to clean up on GitHub.</p>
+
+<h3 id="s-unknown">My branch came back unknown</h3>
+<pre><code>git land status feature/login-fix     <span class="c"># the reason code</span></code></pre>
+<p>Usually do nothing: it goes to GitHub as its own pull request on the next <code>git land go</code> or runner pass. If the reason is about your machine (<code>infra-docker-unavailable</code>, <code>infra-image-pull-failed</code>, <code>timeout</code>), fix the machine and check again:</p>
+<pre><code>git land doctor
+git land remove feature/login-fix &amp;&amp; git land add feature/login-fix</code></pre>
+<p>If it is <code>unsupported-runner</code> or <code>skipped-by-condition</code> on every branch, it is a setting: see <a href="usage.html#unknown">the reason list</a>.</p>
+
+<h3 id="s-more">I added a branch, then committed more to it</h3>
+<pre><code>git land add      <span class="c"># on the branch: the newer commit replaces the old entry</span></code></pre>
+<p>If the branch is already part of a batch on GitHub, <code>add</code> refuses and says so. Wait until that batch has landed or come back, then add again.</p>
+
+<h3 id="s-undo">I queued a branch too early</h3>
+<pre><code>git land remove feature/login-fix</code></pre>
+
+<h3 id="s-push">git push says “blocked by the pre-push gate”</h3>
+<p>That is expected after <code>init</code>. Use <code>git land add &lt;branch&gt;</code> instead of pushing. For a remote that is not GitHub (a backup disk, a mirror), exempt it once:</p>
+<pre><code>git config --add land.allowRemote backup</code></pre>
+
+<h3 id="s-ghred">The batch PR is red on GitHub</h3>
+<pre><code>git land status          <span class="c"># batch N: github-failed, which job failed</span></code></pre>
+<p>Then one of:</p>
+<pre><code><span class="c"># a. flaky: press "Re-run jobs" on GitHub; git land notices when it turns green</span>
+<span class="c"># b. you know the cause: fix and commit on that branch, then</span>
+git land retry N
+<span class="c"># c. you don't know the cause: one PR per branch</span>
+git land split N</code></pre>
+
+<h3 id="s-merged">I merged the batch PR. Now what?</h3>
+<pre><code>git land go              <span class="c"># without a runner; with one, just wait a minute</span>
+git land status          <span class="c"># batch and branches: landed</span>
+git switch develop &amp;&amp; git pull</code></pre>
+
+<h3 id="s-agents">AI agents create branches all day</h3>
+<pre><code>git land run --install   <span class="c"># once</span>
+git land status          <span class="c"># now and then</span>
+git land report          <span class="c"># weekly</span></code></pre>
+<p>Agents commit to <code>agent/&lt;anything&gt;</code> and do nothing else. For an agent that wants to read its own failure: <code>git land status agent/x --json</code> and the fields <code>failing_job</code>, <code>failing_step</code>, <code>log_path</code>, <code>hint</code>. More in <a href="usage.html#agents">scripts and AI agents</a>.</p>
+
+<h3 id="s-now">The batch is waiting for a trigger and I want it out now</h3>
+<pre><code>git land go</code></pre>
+
+<h3 id="s-batchsize">Batches are too big or too slow</h3>
+<pre><code><span class="c"># .git-land.toml</span>
+[batch]
+max_commits = 5        <span class="c"># smaller batches</span>
+max_age_hours = 1      <span class="c"># never wait more than an hour</span></code></pre>
+<pre><code>git land config        <span class="c"># confirm; the runner picks the change up without a restart</span></code></pre>
+
+<h3 id="s-skips">A job is always unknown although I fixed its cause</h3>
+<pre><code>git land skips
+git land skips clear ci.yml/integration</code></pre>
+
+<h3 id="s-release">Tagging a release</h3>
+<p>Tags are allowed through the gate, as long as the tagged commit is already on GitHub (landed code):</p>
+<pre><code>git switch develop &amp;&amp; git pull
+git tag -a v1.4.0 -m "Release 1.4.0"
+git push origin v1.4.0</code></pre>
+<p>A tag on a commit GitHub does not have yet is refused, so tags cannot smuggle unchecked code past git land. Promoting <code>develop</code> to <code>staging</code> or <code>main</code> stays a normal pull request on GitHub: <code>gh pr create --base main --head develop</code>.</p>
+
+<h3 id="s-pause">Stop using it for a while</h3>
+<pre><code>git land run --uninstall              <span class="c"># if you installed the service</span>
+git push --no-verify origin my-branch  <span class="c"># one push past the gate, when you must</span></code></pre>
+<p>To remove it completely, see the end of <a href="getting-started.html#own-repo">setup</a>.</p>
+
+<h2 id="cheatsheet">Cheat sheet</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Moment</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Once per machine</td><td><code>brew install --HEAD vincentbrand/git-land/git-land</code> (<a href="getting-started.html#homebrew">Homebrew</a>) or <code>cargo install …</code>, then <code>gh auth login</code></td></tr>
+<tr><td>Once per clone</td><td><code>git land doctor</code> → <code>git land init</code> → commit <code>.git-land.toml</code></td></tr>
+<tr><td>Writing code</td><td><code>git add</code>, <code>git commit</code>: unchanged</td></tr>
+<tr><td>Is it good?</td><td><code>git land check</code></td></tr>
+<tr><td>It is done</td><td><code>git land add</code> (instead of <code>git push</code>)</td></tr>
+<tr><td>No runner? Check the queue</td><td><code>git land work</code></td></tr>
+<tr><td>What happened?</td><td><code>git land status [branch]</code></td></tr>
+<tr><td>Red</td><td>fix → <code>git commit</code> → <code>git land add</code></td></tr>
+<tr><td>Send it now</td><td><code>git land go</code></td></tr>
+<tr><td>Batch red on GitHub</td><td><code>git land retry N</code> or <code>git land split N</code></td></tr>
+<tr><td>Never think about it again</td><td><code>git land run --install</code></td></tr>
+<tr><td>Was it worth it?</td><td><code>git land report</code></td></tr>
+</tbody></table></div>
+
+<div class="next"><a href="getting-started.html">← Requirements & setup</a><a href="usage.html">Using it day to day →</a></div>
+</main>
+</div>
+<footer><div class="wrap">git land manual. Describes the source tree as it stood on 25 December 2026. Commands on this page are written to be copied; where output is described rather than shown, it follows the formats the source prints. Set in Raleway (SIL Open Font License).</div></footer>
+</body>
+</html>

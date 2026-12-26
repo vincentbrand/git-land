@@ -26,12 +26,14 @@
 <li><a href="getting-started.html" class="current" aria-current="page">Requirements & setup</a></li>
 <li><ul class="toc">
 <li><a href="#requirements">What you need</a></li>
-<li><a href="#install">Build and install</a></li>
+<li><a href="#homebrew">Install with Homebrew</a></li>
+<li><a href="#install">Build and install with Cargo</a></li>
 <li><a href="#test-drive">Test drive on the demo repository</a></li>
 <li><a href="#own-repo">Setting up a real repository</a></li>
 <li><a href="#rollout">A sensible rollout</a></li>
 <li><a href="#trouble">When setup goes wrong</a></li>
 </ul></li>
+<li><a href="workflow.html">Step by step &amp; scenarios</a></li>
 <li><a href="usage.html">Using it day to day</a></li>
 </ul>
 <h4>Reference</h4><ul>
@@ -79,7 +81,7 @@
 <tbody>
 <tr><td><strong>macOS or Linux</strong></td><td>The tool uses Unix features (shell hook, file locks, process groups)</td><td>Used on macOS with Apple silicon. On Linux (x64) the full test suite and the end-to-end runs with real <code>act</code> pass on every change; it has not been used there day to day. Windows is not supported.</td></tr>
 <tr><td><strong>git</strong></td><td>Everything goes through the normal <code>git</code> command</td><td>2.38 or newer is what the demo scripts require.</td></tr>
-<tr><td><strong>Rust and Cargo</strong> 1.89+</td><td>To build the program. There is no ready-made download.</td><td>Install from <a href="https://rustup.rs">rustup.rs</a>. Not needed after the build.</td></tr>
+<tr><td><strong>Rust and Cargo</strong> 1.89+</td><td>To build the program. There is no ready-made download.</td><td>Homebrew installs it for you (<a href="#homebrew">below</a>); otherwise from <a href="https://rustup.rs">rustup.rs</a>. Not needed after the build.</td></tr>
 <tr><td><strong>Docker</strong>, running</td><td><code>act</code> runs every test job in a container</td><td>Installed is not enough: the Docker daemon must be up. <code>git land doctor</code> checks both.</td></tr>
 <tr><td><strong>act</strong></td><td>Runs your GitHub workflow locally</td><td><a href="https://github.com/nektos/act">nektos/act</a>. All rules were recorded against version 0.2.89. Other versions may print different messages; unknown messages become “unknown”, never green.</td></tr>
 <tr><td><strong>A runner image per label</strong></td><td>Tells <code>act</code> which image stands in for <code>ubuntu-latest</code> and friends</td><td>Without this <strong>every job is unknown</strong>. See <a href="#platforms">step 3</a>.</td></tr>
@@ -89,7 +91,50 @@
 
 <p>For the demo repository you also need <code>python3</code> 3.9+ and, to run its verifier, <code>node</code> 22+.</p>
 
-<h2 id="install">Build and install</h2>
+<h2 id="homebrew">Install with Homebrew</h2>
+<p>On a Mac (or Linux with Homebrew) this is the shortest route. The git land repository is also a Homebrew <em>tap</em>, so Homebrew can build it for you and pulls in <code>act</code>, <code>gh</code> and Rust on the way. Copy the blocks in order.</p>
+<ol class="steps">
+<li><h3>Install Homebrew, if you don't have it</h3>
+<pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"</code></pre>
+<p>Check with <code>brew --version</code>. Skip this step if it prints a version.</p></li>
+
+<li><h3>Install git land (and act, gh, Rust)</h3>
+<pre><code>brew tap vincentbrand/git-land https://github.com/vincentbrand/git-land
+brew install --HEAD vincentbrand/git-land/git-land</code></pre>
+<p>There is no tagged release yet, so the formula builds from the latest <code>main</code>; that is what <code>--HEAD</code> means. The build takes a few minutes the first time.</p></li>
+
+<li><h3>Install and start Docker</h3>
+<pre><code>brew install --cask docker-desktop
+open -a Docker            <span class="c"># start it once; wait until the whale icon stops moving</span></code></pre>
+<p>Or, without Docker Desktop, a lightweight alternative:</p>
+<pre><code>brew install colima docker
+colima start</code></pre></li>
+
+<li><h3>Log in to GitHub</h3>
+<pre><code>gh auth login</code></pre></li>
+
+<li><h3>Check that everything works</h3>
+<pre><code>git-land --version
+cd /path/to/your/repo
+git land doctor</code></pre>
+<p>Every line should start with <code>ok</code>; a <code>warn</code> for <code>hook</code> is normal before <code>git land init</code>. Then continue with <a href="#test-drive">the test drive</a> or <a href="#own-repo">your own repository</a>.</p></li>
+</ol>
+
+<h3>Updating and removing</h3>
+<pre><code>brew upgrade --fetch-HEAD git-land    <span class="c"># rebuild from the latest main</span>
+brew uninstall git-land               <span class="c"># remove the program</span>
+brew untap vincentbrand/git-land      <span class="c"># and the tap</span></code></pre>
+<div class="note">
+  <span class="label">act versions</span>
+  <p>Homebrew installs the newest <code>act</code>. git land's rules were recorded against act 0.2.89. A newer version usually works; if it prints messages git land does not recognise, the affected jobs become <code>unknown</code> (never green) and <code>git land doctor</code> shows the version in use.</p>
+</div>
+<div class="note plain">
+  <span class="label">Already have the tools?</span>
+  <p>If <code>act</code>, <code>gh</code> or Docker are installed some other way, that is fine. Homebrew still installs its own <code>act</code> and <code>gh</code> as dependencies; to use a specific <code>act</code>, set <code>act.binary</code> in <code>.git/land/config.local.toml</code>.</p>
+</div>
+
+<h2 id="install">Build and install with Cargo</h2>
+<p>Without Homebrew, or on Linux, build it with Rust's package manager. You need Rust 1.89+ (from <a href="https://rustup.rs">rustup.rs</a>) and must install <code>act</code>, <code>gh</code> and Docker yourself.</p>
 <pre><code>cargo install --locked --git https://github.com/vincentbrand/git-land   <span class="c"># puts git-land in ~/.cargo/bin</span>
 <span class="c"># or, in the git-land source folder:</span>
 cargo install --locked --path .</code></pre>
@@ -185,7 +230,6 @@ error: failed to push some refs to '~/land-demo/origin.git'</pre></div></li>
   <span class="label">Where the demo stops</span>
   <p>The demo's “remote” is a folder on your disk, not GitHub. A real <code>git land go</code> there merges, tests and pushes the batch branch into that folder, then reports that <code>gh</code> cannot open a pull request because the remote is not a GitHub host. The batch stays <code>ready</code> and nothing is lost. To see pull requests, GitHub's result and <code>landed</code>, point git land at a real GitHub repository.</p>
 </div>
-<p>To start over</ol>
 <p>To start over with identical branches: <code>demo/create-demo-repo.sh --force ~/land-demo</code>.</p>
 
 <h2 id="own-repo">Setting up a real repository</h2>
@@ -289,7 +333,7 @@ git land run --install    <span class="c"># or: as a service that survives logou
 <tr><td class="wrap-code"><code>git land --help</code> shows “No manual entry”</td><td>Git intercepts <code>--help</code></td><td>Use <code>git land -h</code></td></tr>
 </tbody></table></div>
 
-<div class="next"><a href="index.html">← What git land is</a><a href="usage.html">Using it day to day →</a></div>
+<div class="next"><a href="index.html">← What git land is</a><a href="workflow.html">Step by step & scenarios →</a></div>
 </main>
 </div>
 <footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>

@@ -1,20 +1,77 @@
-# git-land
+<div align="center">
 
-Paid CI runners are expensive when many small PRs each start a run.
-`git land` checks every branch locally with [`act`](https://github.com/nektos/act),
-merges the green ones into one batch, checks the batch once more and sends
-**one** PR to `develop`. GitHub's runners run once per batch instead of once
-per branch.
+# 🛬 git land
 
-Every local check ends as **green**, **red** or **unknown**. Unknown means
+**Check every branch locally. Send GitHub one PR per batch, not one per branch.**
+
+[**Manual**](https://vincentbrand.github.io/git-land/) ·
+[Get started](https://vincentbrand.github.io/git-land/getting-started.html) ·
+[Step by step](https://vincentbrand.github.io/git-land/workflow.html) ·
+[Known limits](https://vincentbrand.github.io/git-land/limitations.html)
+
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange)
+![macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+
+</div>
+
+```sh
+brew tap vincentbrand/git-land https://github.com/vincentbrand/git-land
+brew install --HEAD vincentbrand/git-land/git-land
+```
+
+---
+
+## What is it?
+
+`git land` is a git subcommand that cuts your paid CI minutes when many
+small pull requests each start their own run (think: a fleet of coding
+agents opening a PR every few minutes).
+
+Instead of `git push` + "open PR" for every branch, you queue branches with
+`git land add`. git-land then:
+
+1. **checks** each branch on your own machine with [`act`](https://github.com/nektos/act), in Docker;
+2. **merges** the green ones into one batch and checks that batch once more;
+3. **sends one PR** to your target branch (`develop` by default), so GitHub's runners run once per batch.
+
+Every local check ends as **green**, **red** or **unknown**. *Unknown* means
 `act` could not give a trustworthy answer; that work goes to GitHub the
-regular way. Nothing is reported green unless it really ran and passed.
+regular way, as its own PR. Nothing is ever reported green unless it really
+ran and passed.
 
-The manual is at <https://vincentbrand.github.io/git-land/> (source in
-[`docs/`](docs/index.html)): what it is, setup, daily use, configuration, architecture and known
-limits. The design is described in [`plans/`](plans/git-land-00-overview.md).
+📖 **The full manual lives at <https://vincentbrand.github.io/git-land/>**:
+what it is, setup, daily use, configuration, architecture and known limits
+(source in [`docs/`](docs/index.html); the design is in
+[`plans/`](plans/git-land-00-overview.md)).
 
-## Build and install
+```
+ feature/a ─┐   act ✅
+ feature/b ─┼─▶ act ✅ ─▶ batch ─▶ act ✅ ─▶ 1 PR ─▶ GitHub CI runs once
+ feature/c ─┤   act ❌  → fix and `git land add` again
+ feature/d ─┘   act ❔  → its own regular PR
+```
+
+## Install
+
+### Homebrew (macOS or Linux)
+
+This repository is its own tap. The formula in
+[`Formula/`](Formula/git-land.rb) builds from `main` and also installs `act`
+and `gh`. Then give it a Docker daemon and a GitHub login:
+
+```sh
+brew tap vincentbrand/git-land https://github.com/vincentbrand/git-land
+brew install --HEAD vincentbrand/git-land/git-land
+brew install --cask docker-desktop && open -a Docker   # or: brew install colima docker && colima start
+gh auth login
+```
+
+Update with `brew upgrade --fetch-HEAD git-land`.
+
+### Cargo
+
+Rust 1.89+; install `act`, `gh` and Docker yourself:
 
 ```sh
 cargo install --locked --git https://github.com/vincentbrand/git-land   # puts git-land in ~/.cargo/bin
@@ -22,17 +79,41 @@ cargo install --locked --git https://github.com/vincentbrand/git-land   # puts g
 cargo install --locked --path .
 ```
 
+### Set up a repository
+
 Git runs any program called `git-land` on the `PATH` as `git land`:
 
 ```sh
-git land init                 # default .git-land.toml, state directory, pre-push gate
-git land doctor               # are git, docker, act and gh usable?
-git land -h                   # (git intercepts --help; use -h or `git-land --help`)
+git land init      # default .git-land.toml, state directory, pre-push gate
+git land doctor    # are git, docker, act and gh usable?
+git land -h        # (git intercepts --help; use -h or `git-land --help`)
 ```
 
-Requirements: `git`, Docker and `act` for the local checks; `gh`, logged in
-(`gh auth login`), for the handoff to GitHub. Works from any worktree of a
-repository; all worktrees share one state directory, `<git-common-dir>/land/`.
+It works from any worktree of a repository; all worktrees share one state
+directory, `<git-common-dir>/land/`.
+
+## Daily use in 30 seconds
+
+`git land` does not replace `git add` or `git commit`; it replaces
+`git push` plus opening a pull request. No tags, no special branch names:
+
+```sh
+git switch -c feature/login-fix develop
+# … edit …
+git add -A && git commit -m "Fix login redirect"   # as always
+git land add          # "this branch is ready": queue it (instead of git push)
+git land work         # check the queue now (skip when `git land run` is up)
+git land status       # green / red / unknown, the pool, batches, PRs
+git land go           # send the green branches as one PR
+```
+
+- 🔴 **Red:** fix, commit, `git land add` again.
+- ❔ **Unknown:** it goes to GitHub as its own PR.
+- 🤖 **Hands-off:** with `git land run` running, branches matching
+  `watch.branches` (`agent/*` by default) need no command at all.
+
+A walkthrough, every command with when to use it, and scenarios are in
+[Step by step & scenarios](https://vincentbrand.github.io/git-land/workflow.html).
 
 ## Commands
 
@@ -55,7 +136,7 @@ repository; all worktrees share one state directory, `<git-common-dir>/land/`.
 | `git land skips clear <job> \| --all` | Take a job off the skip list and lift its drift demotion: tried and trusted locally again. `<job>` is `ci.yml/test`, or `test` when unambiguous |
 | `git land report [--since <date>] [--json]` | Savings and reliability report: branches, batches, GitHub runs avoided, minutes and cost saved, local compute, unknown rate per job, skip list, drift |
 
-Exit codes: `0` success (for `check`: green; for `go`: a batch is ready),
+**Exit codes:** `0` success (for `check`: green; for `go`: a batch is ready),
 `1` red / no batch / doctor found a problem / push refused by the gate,
 `2` unknown, `4` error, `64` bad command line.
 
@@ -75,11 +156,11 @@ itself:
    `agent/*`) are queued once their tip has been the same commit for
    `watch.settle_seconds`, so half-finished work is not checked while an
    agent is still committing. A queued branch that moves waits the same
-   time again; `git land add` does not wait. Never the target branch, never `land/*`. A
-   branch whose commit was already handled (green, red, landed, sent as a
-   regular PR) is not queued again until it moves; a branch whose tip is
-   already contained in the target is not queued at all. A deleted branch
-   leaves the queue. A branch taken out with `git land remove` stays
+   time again; `git land add` does not wait. Never the target branch, never
+   `land/*`. A branch whose commit was already handled (green, red, landed,
+   sent as a regular PR) is not queued again until it moves; a branch whose
+   tip is already contained in the target is not queued at all. A deleted
+   branch leaves the queue. A branch taken out with `git land remove` stays
    out until it moves to another commit or is added by hand.
 2. **Check.** Queued entries are checked with `act`, `act.concurrency` at a
    time, each in its own scratch checkout. While Docker is not running
@@ -106,6 +187,9 @@ On SIGTERM or Ctrl-C it stops cleanly: the running `act` is ended, the
 interrupted branch goes back in line (the interruption does not count
 against it), scratch checkouts are removed, exit code 0.
 
+<details>
+<summary><b>Log, service files and instant pickup</b></summary>
+
 **Log.** One file, `<git-common-dir>/land/logs/runner.log`, one line per
 event (`<time> <event> key=value ...`): `pickup`, `entry` (every state
 change of a branch, so `state=green`, `state=red`, `state=landed`),
@@ -114,11 +198,11 @@ change of a branch, so `state=green`, `state=red`, `state=landed`),
 `recovered`, `start` / `stop`. A check that has been in flight for two
 minutes with no `act` running gets a `waiting stage=check` line: usually
 another git-land on the machine, or the leftover `act` of one that was
-killed, holds the machine-wide act lock. An error that repeats is logged at its 1st,
-2nd, 4th, 8th ... occurrence and retried with a growing pause (up to five
-minutes). At 5 MiB the file is renamed to `runner.log.1` and a new one is
-started. The full output of every check is next to it (`check-*.log`) for 14
-days, and longer while `git land status` still points to it.
+killed, holds the machine-wide act lock. An error that repeats is logged at
+its 1st, 2nd, 4th, 8th ... occurrence and retried with a growing pause (up
+to five minutes). At 5 MiB the file is renamed to `runner.log.1` and a new
+one is started. The full output of every check is next to it (`check-*.log`)
+for 14 days, and longer while `git land status` still points to it.
 
 **Service.** `git land run --install` writes
 `~/Library/LaunchAgents/com.git-land.<repo>.<hash>.plist` (macOS) or
@@ -131,10 +215,10 @@ again after moving one of them or the binary. What the service manager
 captures of stdout and stderr is in `~/Library/Logs/git-land/<hash>/`
 (macOS) or in `<git-common-dir>/land/logs/` (Linux). `--install` warns
 about folders macOS protects and about variables such as `GH_TOKEN` that a
-service does not get. `git land status` says whether a runner is alive. With `GIT_LAND_SERVICE_DIR=<dir>` the file is
-written there and nothing is loaded; `GIT_LAND_SERVICE_NO_LOAD=1` writes
-to the usual place without calling `launchctl` / `systemctl`. Both print
-the command that loads it.
+service does not get. `git land status` says whether a runner is alive.
+With `GIT_LAND_SERVICE_DIR=<dir>` the file is written there and nothing is
+loaded; `GIT_LAND_SERVICE_NO_LOAD=1` writes to the usual place without
+calling `launchctl` / `systemctl`. Both print the command that loads it.
 
 **Instant pickup (optional).** The runner notices a commit within
 `watch.poll_seconds` plus the settle time. To queue a commit at once
@@ -152,6 +236,8 @@ exit 0
 It queues the current branch whatever `watch.branches` says and without
 the settle time; the watcher stays the safety net.
 
+</details>
+
 ## Configuration
 
 `.git-land.toml` in the repository root, committed. `git land init` writes
@@ -166,11 +252,17 @@ Machine-specific settings go in `<git-common-dir>/land/config.local.toml`
 binary = "/opt/homebrew/bin/act"
 ```
 
+Every key is explained in the
+[configuration chapter](https://vincentbrand.github.io/git-land/configuration.html).
+
 ## Limits of the local check
 
 The local check is `act` in the images you configured, not GitHub. Green
 means "act ran every job and it passed there". What the tool does about
 the differences it knows of:
+
+<details>
+<summary><b>Show the known differences</b></summary>
 
 - **Context that differs locally.** The check runs a generated
   `pull_request` event. Only a few `github.*` values are the same as in
@@ -209,6 +301,10 @@ the differences it knows of:
   act timeout plus a minute gives up as unknown
   (`infra-machine-lock-timeout`) and says who holds the lock.
 
+</details>
+
+More in [Status & known limits](https://vincentbrand.github.io/git-land/limitations.html).
+
 ## Development
 
 ```sh
@@ -229,4 +325,3 @@ A long-running `git land run` reads the time from the file named by
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE).
-# git-land
