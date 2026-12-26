@@ -271,10 +271,10 @@ impl MachineLock {
                     }
                     if !noted && waited >= note_after {
                         noted = true;
-                        eprintln!(
+                        crate::progress::note(&format!(
                             "git-land: waiting for another act run on this machine ({})",
                             holder()
-                        );
+                        ));
                     }
                     std::thread::sleep(POLL);
                 }
@@ -552,10 +552,10 @@ pub fn run(
                 // does not always get to remove what it started.
                 let sweep = super::containers::sweep_run(workdir, timed_out);
                 if !sweep.confirmed_clean {
-                    eprintln!(
+                    crate::progress::note(&format!(
                         "git-land: warning: cannot confirm that the stopped act run left no container behind: {}",
                         sweep.describe()
-                    );
+                    ));
                 }
                 cleanup = Some(sweep.describe());
             }

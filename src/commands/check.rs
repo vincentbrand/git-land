@@ -92,9 +92,21 @@ pub fn run(ctx: &Context, args: &CheckArgs) -> Result<ExitCode> {
         None => {
             // Never the user's checkout: act copies the directory as it is
             // on disk, and the user may be in the middle of something.
+            if crate::progress::interactive() {
+                let short = commit.get(..12).unwrap_or(&commit);
+                let what = match &branch {
+                    Some(branch) => format!("{branch} ({short})"),
+                    None => short.to_string(),
+                };
+                crate::progress::note(&format!(
+                    "git-land: checking {what} with act; this can take a few minutes (Ctrl-C stops it)"
+                ));
+            }
+            let ticker = crate::progress::Ticker::start("running the workflow locally");
             let scratch = Scratch::create(ctx, &commit)?;
             let checked = engine::check_commit(ctx, scratch.path(), &commit, &opts);
             let removed = scratch.remove();
+            drop(ticker);
             if let Some(signal) = engine::interrupted() {
                 // act was stopped and the scratch checkout is gone; end
                 // the way a process ended by that signal is reported.

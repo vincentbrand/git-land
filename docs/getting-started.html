@@ -267,6 +267,7 @@ secrets_file = "~/.config/git-land/my-project.secrets"</code></pre>
 
 <li><h3>Check one branch, read-only</h3>
 <pre><code>git land check my-branch</code></pre>
+<p>A check takes as long as the same jobs take on GitHub, often a few minutes. While it runs, the terminal shows which commit is being checked and a spinner with the time so far; the result table replaces it at the end. In a script or with output sent to a file, nothing is shown until the result. A result that is already stored comes back at once, marked <code>(cached, nothing ran)</code>.</p>
 <p>This changes nothing in your repository. Look at how many jobs come back unknown and why. That number decides whether git land can pay off for this project. <a href="limitations.html#unknown-rate">Reading the unknown rate.</a></p></li>
 
 <li><h3>Log in to GitHub and check the workflow triggers</h3>

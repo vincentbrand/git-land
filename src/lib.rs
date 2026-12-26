@@ -26,6 +26,7 @@ pub mod error;
 pub mod git;
 pub mod handoff;
 pub mod learning;
+pub mod progress;
 pub mod queue;
 pub mod repo;
 pub mod report;
