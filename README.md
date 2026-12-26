@@ -16,8 +16,7 @@
 </div>
 
 ```sh
-brew tap vincentbrand/git-land https://github.com/vincentbrand/git-land
-brew install --HEAD vincentbrand/git-land/git-land
+brew install vincentbrand/tap/git-land
 ```
 
 ---
@@ -56,18 +55,18 @@ what it is, setup, daily use, configuration, architecture and known limits
 
 ### Homebrew (macOS or Linux)
 
-This repository is its own tap. The formula in
-[`Formula/`](Formula/git-land.rb) builds from `main` and also installs `act`
-and `gh`. Then give it a Docker daemon and a GitHub login:
+The formula lives in the tap
+[vincentbrand/homebrew-tap](https://github.com/vincentbrand/homebrew-tap). It
+builds the latest release from source and also installs `act` and `gh`. Then
+give it a Docker daemon and a GitHub login:
 
 ```sh
-brew tap vincentbrand/git-land https://github.com/vincentbrand/git-land
-brew install --HEAD vincentbrand/git-land/git-land
+brew install vincentbrand/tap/git-land
 brew install --cask docker-desktop && open -a Docker   # or: brew install colima docker && colima start
 gh auth login
 ```
 
-Update with `brew upgrade --fetch-HEAD git-land`.
+Update with `brew update && brew upgrade git-land`.
 
 ### Cargo
 

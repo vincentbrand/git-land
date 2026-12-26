@@ -92,16 +92,15 @@
 <p>For the demo repository you also need <code>python3</code> 3.9+ and, to run its verifier, <code>node</code> 22+.</p>
 
 <h2 id="homebrew">Install with Homebrew</h2>
-<p>On a Mac (or Linux with Homebrew) this is the shortest route. The git land repository is also a Homebrew <em>tap</em>, so Homebrew can build it for you and pulls in <code>act</code>, <code>gh</code> and Rust on the way. Copy the blocks in order.</p>
+<p>On a Mac (or Linux with Homebrew) this is the shortest route. git land is published in the Homebrew <em>tap</em> <a href="https://github.com/vincentbrand/homebrew-tap">vincentbrand/homebrew-tap</a>, so Homebrew can build it for you and pulls in <code>act</code>, <code>gh</code> and Rust on the way. Copy the blocks in order.</p>
 <ol class="steps">
 <li><h3>Install Homebrew, if you don't have it</h3>
 <pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"</code></pre>
 <p>Check with <code>brew --version</code>. Skip this step if it prints a version.</p></li>
 
 <li><h3>Install git land (and act, gh, Rust)</h3>
-<pre><code>brew tap vincentbrand/git-land https://github.com/vincentbrand/git-land
-brew install --HEAD vincentbrand/git-land/git-land</code></pre>
-<p>There is no tagged release yet, so the formula builds from the latest <code>main</code>; that is what <code>--HEAD</code> means. The build takes a few minutes the first time.</p></li>
+<pre><code>brew install vincentbrand/tap/git-land</code></pre>
+<p>This builds the latest release from source. The build takes a few minutes the first time.</p></li>
 
 <li><h3>Install and start Docker</h3>
 <pre><code>brew install --cask docker-desktop
@@ -121,9 +120,9 @@ git land doctor</code></pre>
 </ol>
 
 <h3>Updating and removing</h3>
-<pre><code>brew upgrade --fetch-HEAD git-land    <span class="c"># rebuild from the latest main</span>
+<pre><code>brew update && brew upgrade git-land  <span class="c"># move to the latest release</span>
 brew uninstall git-land               <span class="c"># remove the program</span>
-brew untap vincentbrand/git-land      <span class="c"># and the tap</span></code></pre>
+brew untap vincentbrand/tap           <span class="c"># and the tap</span></code></pre>
 <div class="note">
   <span class="label">act versions</span>
   <p>Homebrew installs the newest <code>act</code>. git land's rules were recorded against act 0.2.89. A newer version usually works; if it prints messages git land does not recognise, the affected jobs become <code>unknown</code> (never green) and <code>git land doctor</code> shows the version in use.</p>
