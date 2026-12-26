@@ -965,7 +965,12 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
             "a step's `if:` reads {why}; the step could be skipped here and run there"
         ));
     }
-    if body.cond_inputs {
+    if body.cond_inputs
+        || body
+            .cond_env
+            .iter()
+            .any(|name| env_reads_inputs(name, body, &mut BTreeSet::new()))
+    {
         if let Some(path) = body.github.iter().find(|p| !github_trusted(p, settings)) {
             return Some(format!(
                 "a step's `if:` reads an input, and the job passes on github.{path}, which is not the same locally as on GitHub"
@@ -974,6 +979,15 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
         if let Some(name) = body.runner.iter().find(|name| !runner_trusted(name)) {
             return Some(format!(
                 "a step's `if:` reads an input, and the job passes on runner.{name}, which describes this machine"
+            ));
+        }
+        if let Some(why) = body
+            .env
+            .iter()
+            .find_map(|name| untrusted_env(name, body, settings, &mut BTreeSet::new()))
+        {
+            return Some(format!(
+                "a step's `if:` reads an input, and the job passes on {why}"
             ));
         }
     }
@@ -1005,6 +1019,18 @@ fn untrusted_context(body: &Refs, settings: &Settings) -> Option<String> {
 /// Is `runner.<name>` the same here as on GitHub, or only a path?
 fn runner_trusted(name: &str) -> bool {
     matches!(name, "os" | "temp" | "tool_cache" | "debug")
+}
+
+/// Is `env.<name>` computed from an input, directly or in several hops?
+fn env_reads_inputs(name: &str, body: &Refs, seen: &mut BTreeSet<String>) -> bool {
+    seen.insert(name.to_string())
+        && body.env_defs.get(name).is_some_and(|def| {
+            def.inputs
+                || def
+                    .env
+                    .iter()
+                    .any(|inner| env_reads_inputs(inner, body, seen))
+        })
 }
 
 /// Why `env.<name>` in a condition may differ from GitHub.
@@ -1681,6 +1707,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_step_condition_on_the_env_of_the_job() {
+        let code = |env: &str, step: &str| {
+            let text = format!("on: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    env:\n      V: {env}\n    steps:\n      - run: exit 1\n        {step}\n");
+            plan_of(&[("ci.yml", &text)], &settings()).jobs[0]
+                .preflight
+                .as_ref()
+                .map(|reason| reason.code)
+        };
+        for value in ["${{ runner.arch }}", "${{ github.actor }}", "${{ env.CI }}"] {
+            for step in ["if: env.V == 'x'", "continue-on-error: ${{ env.V == 'x' }}"] {
+                assert_eq!(
+                    code(value, step),
+                    Some(reason::UNTRUSTED_CONTEXT),
+                    "{value} {step}"
+                );
+            }
+            assert_eq!(code(value, "name: no condition"), None, "{value}");
+        }
+        for value in ["full", "${{ runner.os }}", "${{ github.event_name }}"] {
+            assert_eq!(code(value, "if: env.V == 'x'"), None, "{value}");
+        }
+    }
+
+    #[test]
     fn a_step_condition_on_needs_is_as_good_as_the_job_behind_it() {
         let code = |output: &str| {
             let text = format!("on: pull_request\njobs:\n  setup:\n    runs-on: ubuntu-latest\n    outputs:\n      full: {output}\n    steps:\n      - run: x\n  t:\n    needs: setup\n    runs-on: ubuntu-latest\n    steps:\n      - if: needs.setup.outputs.full == 'true'\n        run: exit 1\n");
@@ -1726,6 +1776,25 @@ pub(crate) mod tests {
         assert_eq!(
             code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
             Some(reason::UNTRUSTED_CONTEXT)
+        );
+        let with = format!("{uses}        with: {{who: \"${{{{ env.CI }}}}\"}}\n");
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_input)]),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        // The action copies the input into `env:` before it looks at it.
+        let with = format!("{uses}        with: {{who: \"${{{{ runner.arch }}}}\"}}\n");
+        let by_env = action(
+            "    - env:\n        WHO: ${{ inputs.who }}\n      if: env.WHO != 'a'\n      run: exit 1\n",
+        );
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_env)]),
+            Some(reason::UNTRUSTED_CONTEXT)
+        );
+        let with = format!("{uses}        with: {{who: me}}\n");
+        assert_eq!(
+            code_with("", &with, &[("./.github/actions/x/action.yml", &by_env)]),
+            None
         );
         // Actions that use each other do not go round for ever.
         let round = action("    - uses: ./.github/actions/x\n");

@@ -141,6 +141,8 @@ pub struct Refs {
     pub cond_runner: BTreeSet<String>,
     /// An `if:` reads `needs`.
     pub cond_needs: bool,
+    /// `inputs` is read, anywhere.
+    pub inputs: bool,
     /// An `if:` reads `inputs`.
     pub cond_inputs: bool,
     /// `env:` entries by name, upper case, with what each value reads.
@@ -153,6 +155,7 @@ pub struct EnvDef {
     pub github: BTreeSet<String>,
     pub env: BTreeSet<String>,
     pub runner: BTreeSet<String>,
+    pub inputs: bool,
 }
 
 impl Refs {
@@ -161,6 +164,7 @@ impl Refs {
         self.cond_env.extend(other.cond_env.iter().cloned());
         self.runner.extend(other.runner.iter().cloned());
         self.cond_runner.extend(other.cond_runner.iter().cloned());
+        self.inputs |= other.inputs;
         self.cond_inputs |= other.cond_inputs;
         self.cond_needs |= other.cond_needs;
         for (name, def) in &other.env_defs {
@@ -168,6 +172,7 @@ impl Refs {
             entry.github.extend(def.github.iter().cloned());
             entry.env.extend(def.env.iter().cloned());
             entry.runner.extend(def.runner.iter().cloned());
+            entry.inputs |= def.inputs;
         }
         self.secrets.extend(other.secrets.iter().cloned());
         self.vars.extend(other.vars.iter().cloned());
@@ -317,6 +322,7 @@ fn parse_job(id: String, node: &Yaml, workflow_env: &Refs, workflow_id_token: bo
                 None => job.unreadable = Some("`uses` is not a string".to_string()),
             },
             "runs-on" => job.runs_on = parse_runs_on(value),
+            "env" => define_env(value, &mut job.body),
             "container" => job.has_container = !matches!(value, Yaml::Null),
             "permissions" => job.id_token = grants_id_token(value),
             "steps" => job.steps = scan_steps(value),
@@ -895,6 +901,7 @@ fn define_env(node: &Yaml, refs: &mut Refs) {
         entry.github.extend(found.github);
         entry.env.extend(found.env);
         entry.runner.extend(found.runner);
+        entry.inputs |= found.inputs;
     }
 }
 
@@ -967,12 +974,13 @@ fn scan_expression(expression: &str, condition: bool, refs: &mut Refs) {
         .into_iter()
         .map(|(name, _)| name.unwrap_or_else(|| "*".to_string()))
         .collect();
+    found.inputs = !word_positions(&lower, "inputs").is_empty();
     if condition {
         found.cond_github = found.github.clone();
         found.cond_env = found.env.clone();
         found.cond_runner = found.runner.clone();
         found.cond_needs = !word_positions(&lower, "needs").is_empty();
-        found.cond_inputs = !word_positions(&lower, "inputs").is_empty();
+        found.cond_inputs = found.inputs;
     }
     refs.merge(&found);
 }

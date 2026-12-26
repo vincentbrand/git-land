@@ -170,7 +170,8 @@
 //! target was never verified locally. It merges when its own checks are
 //! green, whatever has landed since they ran, but not while a batch is
 //! undecided on GitHub: it would move the target away from under the
-//! batch. In a step the batches are followed first, and once a batch is
+//! batch. A batch only a person can merge holds nothing back: that could
+//! take for ever. In a step the batches are followed first, and once a batch is
 //! decided the regular PRs that waited for it go before the next one is
 //! sent.
 //!
@@ -287,7 +288,7 @@ use super::body::{
 };
 use super::flow::{
     head_text, is_foreign, look, merge_green, merged_at_other_head, other_owner, pr_of,
-    record_merge, record_owner, submit_noting, Progress,
+    record_merge, record_owner, retire_mark, submit_noting, Progress,
 };
 use super::github::{
     CheckRun, CheckStatus, Checks, ExpectedCheck, GhError, GitHub, PrFilter, PrState, Rollup,
@@ -2353,6 +2354,7 @@ impl<'a> Stepper<'a> {
             let row = record_handoff(self.conn(), new, self.now())?;
             record_owner(self.conn(), &row, pr, false)?;
             set_pr(self.conn(), row.id, pr.number, &pr.url, self.now())?;
+            retire_mark(self.conn(), &row)?;
             return Ok((get_handoff(self.conn(), row.id)?, false));
         }
         // A push would change the PR somebody else opened for the branch.
@@ -2999,8 +3001,12 @@ impl<'a> Stepper<'a> {
                             .to_string(),
                     ));
                 }
-                // It would move the target away from under the batch.
-                if let Some(other) = undecided_batch(self.ctx, self.conn(), None)? {
+                // It would move the target away from under the batch. A
+                // batch that waits for a person can wait for ever; nothing
+                // is held back for that one.
+                if let Some(other) = undecided_batch(self.ctx, self.conn(), None)?
+                    .filter(|other| other.waits_for.is_none())
+                {
                     return Ok(Merge::NotFromHere(format!(
                         "{WAITS_FOR_BATCH}{}{}, which was built on the {} of now; it is merged after that",
                         other.batch_id,

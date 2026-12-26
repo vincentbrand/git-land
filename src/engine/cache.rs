@@ -71,7 +71,7 @@ use crate::state::db::Migration;
 use super::{classify, plan, reason, workflow, CheckResult, Verdict};
 
 /// Bump when the engine's logic changes what a stored result would be.
-pub const ENGINE_VERSION: u32 = 5;
+pub const ENGINE_VERSION: u32 = 6;
 
 pub const MIGRATIONS: &[Migration] = &[
     (
