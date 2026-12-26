@@ -99,8 +99,9 @@
 <p>Check with <code>brew --version</code>. Skip this step if it prints a version.</p></li>
 
 <li><h3>Install git land (and act, gh, Rust)</h3>
-<pre><code>brew install vincentbrand/tap/git-land</code></pre>
-<p>This builds the latest release from source. The build takes a few minutes the first time.</p></li>
+<pre><code>brew trust --formula vincentbrand/tap/git-land   <span class="c"># once: allow a formula from outside Homebrew's own list</span>
+brew install vincentbrand/tap/git-land</code></pre>
+<p>Homebrew only loads formulas from other people's taps after you trust them; without the first line it stops with <code>Refusing to load formula ... from untrusted tap</code>. The second line builds the latest release from source. The build takes a few minutes the first time.</p></li>
 
 <li><h3>Install and start Docker</h3>
 <pre><code>brew install --cask docker-desktop

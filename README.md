@@ -16,6 +16,7 @@
 </div>
 
 ```sh
+brew trust --formula vincentbrand/tap/git-land   # once: Homebrew asks you to trust taps outside its own
 brew install vincentbrand/tap/git-land
 ```
 
@@ -61,6 +62,7 @@ builds the latest release from source and also installs `act` and `gh`. Then
 give it a Docker daemon and a GitHub login:
 
 ```sh
+brew trust --formula vincentbrand/tap/git-land   # once: allow this tap's formula
 brew install vincentbrand/tap/git-land
 brew install --cask docker-desktop && open -a Docker   # or: brew install colima docker && colima start
 gh auth login
