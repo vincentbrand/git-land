@@ -17,7 +17,8 @@
 <header class="site-header"><div class="wrap">
   <a class="brand" href="index.html"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="9" fill="var(--accent)"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg><span class="brand-name">git <span>land</span></span></a>
   <span class="tagline"><b>--local-checks</b> --one-batch --one-paid-run</span>
-  <span class="snapshot">Manual for v0.1.0 · source as of 24 Dec 2026</span>
+  <span class="snapshot">Manual for v0.1.0 · source as of 26 Dec 2026</span>
+  <a class="repo-link" href="https://github.com/vincentbrand/git-land"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub repository</a>
 </div></header>
 <div class="wrap layout">
 <nav class="sidebar" aria-label="Manual pages">
@@ -120,22 +121,45 @@
 <h3>The pre-push hook script</h3>
 <p><code>git land init</code> writes this script into the repository's hooks folder (shared by all worktrees):</p>
 <pre><code>#!/bin/sh
-<span class="c"># git-land:pre-push-hook v1</span>
+<span class="c"># git-land:pre-push-hook v5</span>
+<span class="c"># Written by `git land init`; run it again to update. Do not edit.</span>
 GIT_LAND_BIN='/Users/you/.cargo/bin/git-land'      <span class="c"># recorded at install time</span>
 
-if [ -n "$GIT_LAND_BIN" ] &amp;&amp; [ -x "$GIT_LAND_BIN" ]; then
-  exec "$GIT_LAND_BIN" hook pre-push "$@"
+gate() {
+  if [ -n "$GIT_LAND_BIN" ] &amp;&amp; [ -x "$GIT_LAND_BIN" ]; then
+    "$GIT_LAND_BIN" hook pre-push "$@"
+  elif command -v git-land &gt;/dev/null 2&gt;&amp;1; then
+    git-land hook pre-push "$@"              <span class="c"># fallback: look on PATH</span>
+  else
+    echo "git-land: push blocked: the pre-push gate cannot run, git-land was not found" &gt;&amp;2
+    return 1
+  fi
+}
+
+common=$(git rev-parse --git-common-dir)
+managed=no
+[ -f "$common/land/state.db" ] &amp;&amp; managed=yes   <span class="c"># git land init ran here</span>
+
+if [ ! -x "$local_hook" ]; then                <span class="c"># no earlier hook kept</span>
+  [ "$managed" = yes ] || exit 0
+  gate "$@" || exit 1
+  exit 0
 fi
-if command -v git-land &gt;/dev/null 2&gt;&amp;1; then
-  exec git-land hook pre-push "$@"           <span class="c"># fallback: look on PATH</span>
+
+<span class="c"># An earlier hook was kept as pre-push.local: copy the input so both read all of it</span>
+cat &gt;"$input"
+if [ "$managed" = yes ]; then
+  gate "$@" &lt;"$input" || exit 1
 fi
-echo "git-land: push blocked: the pre-push gate cannot run, git-land was not found" &gt;&amp;2
-exit 1</code></pre>
-<p>Three design choices are visible here:</p>
+"$local_hook" "$@" &lt;"$input"                  <span class="c"># husky 9 shims are run under the name pre-push</span>
+exit $?</code></pre>
+<p>This is shortened: the real script also finds <code>pre-push.local</code> next to itself, makes and removes the temporary file, and explains itself in a comment header. <code>git land init</code> rewrites an older version of the script; <code>doctor</code> reports one as outdated.</p>
+<p>Four design choices are visible here:</p>
 <ul>
   <li><strong>The script decides nothing.</strong> It only passes the question on to the real program. All rules live in one place (<code>src/handoff/gate.rs</code>).</li>
   <li><strong>It fails closed.</strong> If git land cannot be found, or crashes, or cannot read its records, the push is blocked. A broken gate must never mean an open gate.</li>
-  <li><strong>It respects other tools.</strong> If a pre-push hook from husky, lefthook or your team already exists, <code>init</code> keeps it as <code>pre-push.local</code> and runs it after the gate. A relative <code>core.hooksPath</code> (such as <code>.husky</code>) covers only one worktree; <code>doctor</code> warns about that.</li>
+  <li><strong>It is inert where git land was never set up.</strong> Without <code>land/state.db</code> in the common Git folder the gate is skipped, so a hook that ends up in a shared hooks folder does not block other repositories.</li>
+  <li><strong>It respects other tools.</strong> If a pre-push hook from husky, lefthook or your team already exists, <code>init</code> keeps it as <code>pre-push.local</code> and runs it after the gate, with the same arguments and the same input. A hook in husky's folder that is not a husky hook git land recognises gets a warning, because husky's own hook might then not run. A relative <code>core.hooksPath</code> (such as <code>.husky</code>) covers only one worktree; <code>doctor</code> warns about that.</li>
 </ul>
 <p>A <code>post-commit</code> hook that queues a branch the moment you commit is mentioned in the plans as a possible addition. It does not exist.</p>
 
@@ -540,6 +564,6 @@ exit 1</code></pre>
 <div class="next"><a href="configuration.html">← Configuration</a><a href="locks.html">Push gate & locks →</a></div>
 </main>
 </div>
-<footer><div class="wrap">git land manual. Describes the source tree as it stood on 24 December 2026; every output shown was captured from a real run on the demo repository. Set in Raleway (SIL Open Font License).</div></footer>
+<footer><div class="wrap">Source code, issues and releases: <a href="https://github.com/vincentbrand/git-land">github.com/vincentbrand/git-land</a></div></footer>
 </body>
 </html>

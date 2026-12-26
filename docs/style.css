@@ -105,6 +105,11 @@ a:hover { text-decoration: underline; }
 .brand-name span { color: var(--accent); }
 .tagline { color: var(--muted); font-size: 1rem; font-weight: 500; margin-left: .2rem; }
 .tagline b { color: var(--text); font-weight: 700; }
+.repo-link {
+  display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; font-weight: 600;
+  border: 1px solid var(--line-strong); border-radius: 999px; padding: .25rem .85rem; background: var(--surface);
+}
+.repo-link svg { width: 15px; height: 15px; }
 .snapshot {
   margin-left: auto; font-size: .8rem; color: var(--muted);
   border: 1px solid var(--line); border-radius: 999px; padding: .2rem .8rem; background: var(--surface);
@@ -318,7 +323,7 @@ footer .wrap { border-top: 1px solid var(--line); padding-top: 1rem; }
 
 @media print {
   body { background: #fff; font-size: 11pt; }
-  .sidebar, .next, .snapshot { display: none; }
+  .sidebar, .next, .snapshot, .repo-link { display: none; }
   .layout { display: block; }
   .content { border: 0; box-shadow: none; padding: 0; }
   figure, .term, .note, table { break-inside: avoid; }
