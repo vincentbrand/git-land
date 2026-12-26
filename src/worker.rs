@@ -316,15 +316,7 @@ fn stop_orphaned_act(ctx: &Context) -> Result<Vec<u32>> {
             .stderr(Stdio::null())
             .status();
     };
-    let running = |pid: u32| {
-        Command::new("/bin/kill")
-            .args(["-0", "--", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
+    let running = crate::process::running;
     for pid in &orphans {
         // The engine makes act the leader of its own group.
         signal("TERM", format!("-{pid}"));

@@ -391,11 +391,7 @@ fn a_branch_that_moves_during_its_check_is_discarded_and_checked_again() {
 }
 
 fn process_runs(pid: u64) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    git_land::process::running(pid as u32)
 }
 
 #[test]

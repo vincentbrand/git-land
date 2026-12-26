@@ -1,0 +1,66 @@
+# git-land configuration.
+#
+# Committed, so every worktree and agent uses the same rules. Every key is
+# optional; the values below are the defaults. Unknown keys are an error.
+#
+# Machine-specific settings (for example the path to act) go in
+# <git-common-dir>/land/config.local.toml: same format, only the keys that
+# differ. `git land config` prints the result.
+
+[target]
+remote = "origin"
+branch = "main"                     # batches land here
+
+[act]
+binary = "act"                      # name on PATH, or a path
+event = "pull_request"
+workflows = ".github/workflows"
+timeout_minutes = 30
+concurrency = 2                     # checks running in parallel
+machine_lock = true                 # one act run at a time on this machine (act's container names collide)
+cache = true                        # false: never reuse a result; needed when a job depends on commit history or messages
+pull = false                        # true: ask the registry for a newer runner image on every check
+pass_github_token = false           # true: jobs get your real `gh` token, as plain act would give them
+secrets_file = ""                   # NAME=value file for act --secret-file; set it in config.local.toml
+vars_file = ""                      # the same for repository variables (act --var-file)
+if_skipped = "unknown"              # or "not-applicable": a job skipped by its own `if:` does not count
+not_local = []                      # jobs only GitHub can judge, e.g. ["ci.yml/e2e"]: always unknown here, never red
+
+# Runner label -> image. Without entries the -P lines of .actrc are used; a
+# job whose runs-on label has no image is unknown, never run on a substitute.
+[act.platforms]
+# ubuntu-latest needs Rust, which the act images lack; this machine maps it
+# to an image with rustup in .git/land/config.local.toml.
+# ubuntu-latest = "catthehacker/ubuntu:act-latest"
+# "ubuntu-24.04" = "catthehacker/ubuntu:act-24.04"   # quote labels that contain a dot
+
+[batch]
+# Whichever trigger hits first closes the batch. 0 switches a trigger off.
+max_commits = 5                     # stage 3 of the trial: small batches
+max_lines = 500
+max_age_hours = 6
+unknown_joins_batch = false         # let branches with unjudgeable jobs join the batch
+max_bisect_rounds = 8
+
+[handoff]
+batch_branch_prefix = "land/batch-"
+auto_merge = false
+delete_landed_branches = false
+gh_binary = "gh"
+regular_label = "land:unverified-locally"   # label on PRs that skipped the batch
+
+[watch]
+branches = ["agent/*"]              # branches picked up automatically by `git land run`
+settle_seconds = 30                 # a branch must be quiet this long before pickup
+poll_seconds = 10
+
+[learning]
+skip_after = 2                      # same unknown reason this often: stop trying the job locally
+skip_retry_days = 14
+drift_limit = 2                     # local green / GitHub red this often: job no longer trusted
+drift_window_days = 30
+red_sample_rate = 0.0               # reserved, no effect yet: share of local reds sent to GitHub
+
+[report]
+price_per_minute = 0.006            # runner price used for the savings estimate
+avg_run_minutes = 0                 # 0 = measure from the repo's own GitHub runs

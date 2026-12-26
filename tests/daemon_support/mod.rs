@@ -535,15 +535,9 @@ impl Drop for Rig {
     }
 }
 
-/// `kill -0`.
+/// Running, and not a zombie (see `git_land::process`).
 pub fn pid_alive(pid: u32) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    git_land::process::running(pid)
 }
 
 pub fn send_signal(pid: u32, signal: &str) {
