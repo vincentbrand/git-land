@@ -1220,11 +1220,7 @@ fn unix_now() -> f64 {
 }
 
 fn alive(pid: i64) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    git_land::process::running(pid as u32)
 }
 
 fn wait_gone(pid: i64) -> bool {

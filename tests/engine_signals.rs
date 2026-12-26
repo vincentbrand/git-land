@@ -151,11 +151,7 @@ fn send(signal: &str, pid: u32) {
 }
 
 fn alive(pid: i64) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    git_land::process::running(pid as u32)
 }
 
 /// The process is gone (it gets a moment: a killed process is reaped by
