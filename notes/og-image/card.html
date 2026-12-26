@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face { font-family: "Raleway"; font-weight: 100 900; src: url("../../docs/fonts/raleway-latin.woff2") format("woff2"); }
+:root { --bg:#f0efe7; --surface:#fcfcfa; --text:#4e443c; --strong:#2b2622; --muted:#857a70; --line:#e2e0d8; --line-strong:#b9b2a6; --accent:#f14e32; --accent-soft:#fde8e3; --green:#23874b; --green-soft:#e2f3e8; --red:#b3261e; --red-soft:#f9e1df; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1200px; height: 630px; overflow: hidden; }
+body { background: var(--bg); font-family: "Raleway", sans-serif; color: var(--text); position: relative; font-feature-settings: "lnum" 1; -webkit-font-smoothing: antialiased; }
+.stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 14px; background: var(--accent); }
+.left { position: absolute; left: 78px; top: 70px; width: 560px; }
+.brand { display: flex; align-items: center; gap: 22px; }
+.brand svg { width: 104px; height: 104px; }
+.brand-name { font-size: 88px; font-weight: 800; color: var(--strong); letter-spacing: -.015em; line-height: 1; }
+.brand-name span { color: var(--accent); }
+h1 { margin-top: 54px; font-size: 50px; line-height: 1.16; font-weight: 750; color: var(--strong); letter-spacing: -.01em; }
+h1 em { font-style: normal; color: var(--accent); }
+.tag { margin-top: 30px; font-family: ui-monospace, Menlo, monospace; font-size: 22px; color: var(--muted); }
+.tag b { color: var(--strong); }
+.url { position: absolute; left: 78px; bottom: 54px; font-size: 22px; font-weight: 600; color: var(--muted); }
+.url b { color: var(--strong); font-weight: 700; }
+.card { position: absolute; right: 64px; top: 70px; width: 470px; height: 490px; background: var(--surface); border: 1.5px solid var(--line); border-radius: 18px; box-shadow: 0 2px 4px rgba(60,50,40,.06), 0 18px 40px rgba(60,50,40,.10); }
+.card h4 { position: absolute; left: 30px; top: 24px; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+svg.flow { position: absolute; left: 0; top: 0; }
+.lbl { font-family: ui-monospace, Menlo, monospace; font-size: 17px; fill: var(--text); }
+</style></head><body>
+<div class="stripe"></div>
+<div class="left">
+  <div class="brand"><svg viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="9" fill="#f14e32"/><path d="M13 12v6c0 5 11 5 11 11M35 12v6c0 5-11 5-11 11M24 12v24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="13" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="12" r="3.4" fill="#fff"/><circle cx="35" cy="12" r="3.4" fill="#fff"/><circle cx="24" cy="37" r="4.2" fill="#fff"/></svg>
+  <div class="brand-name">git <span>land</span></div></div>
+  <h1>Test branches locally.<br>Batch the green ones.<br>Pay for <em>one</em> CI run.</h1>
+  <div class="tag"><b>--local-checks</b> --one-batch --one-paid-run</div>
+</div>
+<div class="url">vincentbrand.github.io/<b>git-land</b></div>
+
+<div class="card">
+  <h4>Five branches in, one pull request out</h4>
+  <svg class="flow" width="470" height="490" viewBox="0 0 470 490">
+    <g fill="none" stroke-width="4" stroke-linecap="round">
+      <path d="M244 92 H250 C310 92 310 330 360 330" stroke="#23874b"/>
+      <path d="M244 152 H250 C305 152 305 330 360 330" stroke="#23874b"/>
+      <path d="M244 212 H250 C300 212 300 330 360 330" stroke="#23874b"/>
+      
+      <path d="M244 392 H250 C300 392 300 330 360 330" stroke="#23874b"/>
+    </g>
+    <g font-family="Raleway" font-weight="700" font-size="15">
+      <!-- rows -->
+      <g><circle cx="40" cy="92" r="9" fill="#fcfcfa" stroke="#23874b" stroke-width="4"/><rect x="62" y="74" width="150" height="36" rx="18" fill="#fcfcfa"/><text class="lbl" x="66" y="98">feat/login</text><rect x="214" y="78" width="30" height="28" rx="14" fill="#e2f3e8"/><path d="M222 92l5 5 9-10" stroke="#23874b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <g><circle cx="40" cy="152" r="9" fill="#fcfcfa" stroke="#23874b" stroke-width="4"/><rect x="62" y="134" width="150" height="36" rx="18" fill="#fcfcfa"/><text class="lbl" x="66" y="158">fix/cache</text><rect x="214" y="138" width="30" height="28" rx="14" fill="#e2f3e8"/><path d="M222 152l5 5 9-10" stroke="#23874b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <g><circle cx="40" cy="212" r="9" fill="#fcfcfa" stroke="#23874b" stroke-width="4"/><rect x="62" y="194" width="150" height="36" rx="18" fill="#fcfcfa"/><text class="lbl" x="66" y="218">docs/api</text><rect x="214" y="198" width="30" height="28" rx="14" fill="#e2f3e8"/><path d="M222 212l5 5 9-10" stroke="#23874b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <g><circle cx="40" cy="272" r="9" fill="#fcfcfa" stroke="#b3261e" stroke-width="4"/><rect x="62" y="254" width="150" height="36" rx="18" fill="#fcfcfa"/><text class="lbl" x="66" y="278">feat/search</text><rect x="214" y="258" width="30" height="28" rx="14" fill="#f9e1df"/><path d="M223 266l12 12M235 266l-12 12" stroke="#b3261e" stroke-width="3" stroke-linecap="round"/><text x="62" y="312" fill="#b3261e" font-size="14" font-weight="600">held back, never sent</text></g>
+      <g><circle cx="40" cy="392" r="9" fill="#fcfcfa" stroke="#23874b" stroke-width="4"/><rect x="62" y="374" width="150" height="36" rx="18" fill="#fcfcfa"/><text class="lbl" x="66" y="398">chore/deps</text><rect x="214" y="378" width="30" height="28" rx="14" fill="#e2f3e8"/><path d="M222 392l5 5 9-10" stroke="#23874b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <!-- PR node -->
+      <circle cx="372" cy="330" r="26" fill="#f14e32"/>
+      <circle cx="372" cy="330" r="9" fill="#fff"/>
+      <text x="372" y="390" text-anchor="middle" fill="#2b2622" font-size="22" font-weight="800">1 PR</text>
+      <text x="372" y="414" text-anchor="middle" fill="#857a70" font-size="15" font-weight="600">1 paid run</text>
+    </g>
+  </svg>
+</div>
+</body></html>
